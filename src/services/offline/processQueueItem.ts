@@ -1566,7 +1566,7 @@ async function replayQueueItem(supabase: any, item: OfflineQueueItem): Promise<b
       // Persistimos estos ajustes dentro del registro tenant-scoped de company_settings
       // para que la sincronización offline nunca quede reintentando contra una tabla inexistente.
       const { companyId } = await getActiveTenant();
-      // camelCase, no snake_case: `updateCompanySettings` escribe `storeConfig` y
+      // camelCase, no snake_case: `writeCompanySettings` escribe `storeConfig` y
       // el pull lee `settings.storeConfig`. Con la clave snake_case el replay
       // offline guardaba la preferencia en un documento que nadie leía y el
       // cambio desaparecía al reconectar.

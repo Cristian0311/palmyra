@@ -242,6 +242,25 @@ export function describeAccessLink(link: DeviceAccessLink, now: number = Date.no
     : `Caduca ${formatMoment(link.expiresAt)}`;
 }
 
+export interface AccessLinkWindow {
+  /** Días que llegó a tener el enlace; `null` cuando nació sin caducidad. */
+  days: number | null;
+  /** «7 días» · «1 día» · «sin caducidad». */
+  label: string;
+}
+
+/**
+ * Cuánto tiempo estuvo vigente un enlace ya cerrado. Se deriva de la fila
+ * (`created_at` → caducidad o uso), no de la preferencia de la empresa: si el
+ * dueño cambió el tiempo después, lo que se cuenta es el tiempo de ESE enlace.
+ */
+export function accessLinkWindow(link: DeviceAccessLink): AccessLinkWindow {
+  if (link.expiresAt === null) return { days: null, label: 'sin caducidad' };
+  const end = Math.min(link.expiresAt, link.usedAt ?? link.expiresAt);
+  const days = Math.max(1, Math.round((end - link.createdAt) / 86_400_000));
+  return { days, label: `${days} ${days === 1 ? 'día' : 'días'}` };
+}
+
 /**
  * Enlaces vivos de un trabajador, leídos del servidor. La tabla está cerrada por
  * RLS, así que el único camino es la RPC `SECURITY DEFINER`; devuelve `[]` cuando

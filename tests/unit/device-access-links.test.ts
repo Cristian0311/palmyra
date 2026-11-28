@@ -18,6 +18,7 @@ import { join } from "node:path";
 import {
   ACCESS_INVITE_MAX_PENDING_LINKS,
   accessLinkStatus,
+  accessLinkWindow,
   describeAccessLink,
   normalizeLinkRow,
 } from "../../src/services/deviceAccess";
@@ -159,10 +160,56 @@ test("una fila ya consumida manda sobre la caducidad", () => {
 });
 
 test("las fechas malas o vacías no inventan enlaces", () => {
-  assert.equal(normalizeLinkRow({ created_at: "", expires_at: "no-es-fecha" }), null, "sin id no hay fila");
   const link = normalizeLinkRow({ id: "x", created_at: "basura", expires_at: "basura" });
   assert.equal(link!.expiresAt, null);
   assert.equal(accessLinkStatus(link!), "active", "sin caducidad legible el enlace se muestra vivo, no expirado");
+  assert.equal(normalizeLinkRow({ created_at: "", expires_at: "no-es-fecha" }), null, "sin id no hay fila");
+});
+
+/* ------------------------------------------------------------------ */
+/* Cuánto duró un enlace: se lee de la fila, nunca de la preferencia     */
+/* ------------------------------------------------------------------ */
+
+test("los días del último enlace salen de su propia fila", () => {
+  const sieteDias = normalizeLinkRow({
+    id: "6f0a1c2e-0000-4000-8000-000000000003",
+    created_at: "2026-11-21T22:00:00+00:00",
+    expires_at: "2026-11-28T22:00:00+00:00"
+  });
+  assert.deepEqual(accessLinkWindow(sieteDias!), { days: 7, label: '7 días' });
+  // Si se usó antes de caducar, lo que se cuenta es hasta el uso: no los 7 días.
+  const usadoPronto = normalizeLinkRow({
+    id: "6f0a1c2e-0000-4000-8000-000000000004",
+    created_at: "2026-11-21T22:00:00+00:00",
+    expires_at: "2026-11-28T22:00:00+00:00",
+    used_at: "2026-11-24T22:00:00+00:00"
+  });
+  assert.deepEqual(accessLinkWindow(usadoPronto!), { days: 3, label: '3 días' });
+});
+
+test("un día se dice en singular y una ventana cortita nunca es cero", () => {
+  const uno = normalizeLinkRow({
+    id: "6f0a1c2e-0000-4000-8000-000000000005",
+    created_at: "2026-11-27T00:00:00+00:00",
+    expires_at: "2026-11-28T00:00:00+00:00"
+  });
+  assert.deepEqual(accessLinkWindow(uno!), { days: 1, label: '1 día' });
+  const mediaJornada = normalizeLinkRow({
+    id: "6f0a1c2e-0000-4000-8000-000000000006",
+    created_at: "2026-11-28T00:00:00+00:00",
+    expires_at: "2026-11-28T06:00:00+00:00"
+  });
+  assert.equal(accessLinkWindow(mediaJornada!).label, '1 día', 'un enlace de 6 horas no puede decir «duró 0 días»');
+});
+
+test("un enlace sin caducidad no inventa una duración", () => {
+  const indefinido = normalizeLinkRow({
+    id: "6f0a1c2e-0000-4000-8000-000000000007",
+    created_at: "2026-11-27T03:25:48+00:00",
+    expires_at: "infinity",
+    used_at: "2026-11-28T15:00:00+00:00"
+  });
+  assert.deepEqual(accessLinkWindow(indefinido!), { days: null, label: 'sin caducidad' });
 });
 
 test("el cliente llama las RPCs nuevas con los parámetros exactos", () => {
@@ -225,6 +272,21 @@ test("la caducidad inicial sale de la preferencia de la empresa", () => {
   assert.equal((team.match(/setDeviceAccessInviteDays\(nextDays\)/g) || []).length, 2);
 });
 
+test("dos guardados seguidos no pueden invertirse en la nube", () => {
+  const mutations = source("src/services/supabaseSync/mutations.ts");
+  // Escribir storeConfig es leer-la-fila + mezclar + upsert: si dos cambios
+  // rápidos se solapan, el write del valor ANTIGUO puede llegar al final y la
+  // empresa se queda con una caducidad que nadie eligió. La cadena FIFO hace que
+  // el último clic sea siempre el último write.
+  assert.match(mutations, /let settingsWriteTail:Promise<void>=Promise\.resolve\(\);/);
+  assert.match(mutations, /const next=settingsWriteTail\.then\(run,run\);/);
+  assert.match(mutations, /settingsWriteTail=next\.then\(\(\)=>undefined,\(\)=>undefined\);/);
+  assert.match(mutations, /return next;/);
+  // Ningún push puede saltarse la cola.
+  assert.equal((mutations.match(/writeCompanySettings\(/g) || []).length, 2, 'solo la cola llama al escritor');
+  assert.match(mutations, /async function writeCompanySettings\(patch:Record<string,any>\)\{/);
+});
+
 test("la preferencia sobrevive al viaje ida y vuelta por la nube", () => {
   const actions = source("src/store/actions/supportActions.ts");
   const queue = source("src/services/offline/processQueueItem.ts");
@@ -234,7 +296,7 @@ test("la preferencia sobrevive al viaje ida y vuelta por la nube", () => {
 
   assert.match(actions, /deviceAccessInviteDays: normalized/);
   assert.match(actions, /pushStoreConfigToSupabase\(nextStoreConfig/);
-  assert.match(mutations, /updateCompanySettings\(\{storeConfig:config\}\)/);
+  assert.match(mutations, /queueCompanySettings\(\{storeConfig:config\}\)/);
   assert.match(mutations, /queue\('store_config',config,'global'\)/);
   // El replay escribe la clave camelCase que el pull lee: con snake_case se perdía.
   const replay = queue.slice(queue.indexOf("case 'receipt_config':"), queue.indexOf("case 'receipt_config':") + 1600);
@@ -269,11 +331,37 @@ test("las dos superficies comparten un mismo bloque de enlaces", () => {
   const block = source("src/components/AccessLinks.tsx");
   assert.match(block, /links: DeviceAccessLink\[\] \| null/);
   assert.match(block, /Enlaces de este trabajador/);
-  assert.match(block, /\$\{liveIds\.length\} \$\{liveIds\.length === 1 \? "enlace activo" : "enlaces activos"\}/);
+  assert.match(block, /\$\{live\.length\} \$\{live\.length === 1 \? "enlace activo" : "enlaces activos"\}/);
   // `links === null` (sin lectura) no puede pintarse como «no tiene enlaces».
   assert.match(block, /links === null/);
   assert.match(block, /No se pudo consultar el estado de los enlaces en el servidor\./);
   assert.match(block, /Solo puede haber un enlace activo\./);
+});
+
+test("la pantalla solo lista el enlace activo, nunca el historial completo", () => {
+  const block = source("src/components/AccessLinks.tsx");
+  assert.match(block, /const live = rows\.filter\(link => accessLinkStatus\(link\) === 'active'\)/);
+  assert.match(block, /\{live\.map\(link => \(/, "el <ul> itera los vivos");
+  assert.doesNotMatch(block, /rows\.map\(link =>/, "listar todas las filas era el historial que sobra");
+  assert.doesNotMatch(block, /STATUS_CLASS/, "los chips de usado y caducado ya no tienen dónde pintarse");
+  // Sin red ni enlaces vivos, la línea de estado sigue siendo cierta.
+  assert.match(block, /Ningún enlace activo\. Genera uno cuando necesites activar otro dispositivo\./);
+});
+
+test("del historial cerrado solo se muestra el último y por cuánto duró", () => {
+  const block = source("src/components/AccessLinks.tsx");
+  // Un único renglón: el más reciente de los cerrados, elegido por cuándo se cerró.
+  assert.match(block, /\.sort\(\(a, b\) => closedAt\(b\) - closedAt\(a\)\)\[0\]/);
+  assert.match(block, /\{lastClosedLine\(lastClosed\)\}/);
+  assert.equal((block.match(/\{lastClosedLine\(/g) || []).length, 1, "no puede haber dos líneas de último enlace");
+  // Las dos formas del renglón: caducado y usado, con su duración derivada de la fila.
+  assert.match(block, /`Último enlace: \$\{lasted\} · caducó \$\{formatDateTime\(link\.expiresAt as number\)\}`/);
+  assert.match(block, /`Último enlace: \$\{lasted\} · se usó \$\{formatDateTime\(link\.usedAt as number\)\}`/);
+  assert.match(block, /window\.days === null \? "sin caducidad" : `duró \$\{window\.label\}`/);
+  assert.match(block, /function closedAt\(link: DeviceAccessLink\): number/, "sin orden no hay «último»");
+  // La frase larga que él pidió borrar: ya no vive en ninguna superficie.
+  assert.doesNotMatch(block, /se elimina al caducar/);
+  assert.doesNotMatch(source("src/pages/Team.tsx"), /se elimina al caducar/);
 });
 
 test("el selector de tiempo es lo único que ofrece los días", () => {
@@ -282,7 +370,6 @@ test("el selector de tiempo es lo único que ofrece los días", () => {
   assert.match(block, /¿Por cuánto tiempo\?/);
   assert.match(block, /ACCESS_INVITE_DAY_OPTIONS\.map\(option =>/);
   assert.match(block, /const active = option === days;/);
-  assert.match(block, /aria-pressed=\{active\}/);
   assert.match(block, /\? <><RefreshCw className="h-4 w-4 animate-spin" \/> Generando…<\/>/);
   assert.match(block, /: <><Link2 className="h-4 w-4" \/> Generar enlace<\/>/);
   // Team.tsx ya no pinta el selector de días propio: la única fuente son las chips.
@@ -290,6 +377,33 @@ test("el selector de tiempo es lo único que ofrece los días", () => {
   assert.doesNotMatch(team, /ACCESS_INVITE_DAY_OPTIONS/);
   assert.doesNotMatch(team, /<select[^>]*value=\{accessLinkDays\}/);
   assert.match(team, /Al generar se pregunta el tiempo/);
+});
+
+test("el selector es un radiogroup compacto, táctil y navegable con teclado", () => {
+  const block = source("src/components/AccessLinks.tsx");
+  assert.match(block, /role="radiogroup"/);
+  assert.match(block, /role="radio"/);
+  assert.match(block, /aria-checked=\{active\}/, "un radiogroup se anuncia con aria-checked, no con aria-pressed");
+  // Los 5 segmentos caben en una fila de 390 px: etiquetas cortas, el texto completo en aria-label.
+  assert.match(block, /grid grid-cols-5 gap-1/);
+  assert.match(block, /h-11 rounded-xl text-xs font-black tabular-nums/, "44 px de área táctil y cifras alineadas");
+  assert.match(block, /const segmentLabel = |function segmentLabel\(option: number\): string/);
+  assert.match(block, /return option === 0 \? "∞" : `\$\{option\} d`;/);
+  assert.match(block, /aria-label=\{resolveAccessInviteExpiry\(option\)\.label\}/);
+  // Teclado: flechas mueven la selección con el foco siguiendo, Home/End saltan a los extremos.
+  assert.match(block, /onKeyDown=\{event => \{/);
+  assert.match(block, /if \(event\.key === "ArrowRight" \|\| event\.key === "ArrowUp"\) \{ event\.preventDefault\(\); move\(1\); \}/);
+  assert.match(block, /ArrowLeft" \|\| event\.key === "ArrowDown"\) \{ event\.preventDefault\(\); move\(-1\); \}/);
+  assert.match(block, /event\.key === "Home"/);
+  assert.match(block, /event\.key === "End"/);
+  assert.match(block, /\[data-days="\$\{option\}"/, "cada segmento se nombra por sus días");
+  assert.match(block, /\?\.focus\(\)/, "la selección mueve el foco, no solo el estado");
+  assert.match(block, /const pick = \(option: number\) => \{/, "un único camino: elegir y enfocar");
+  assert.match(block, /onClick=\{\(\) => pick\(option\)\}/);
+  // Un solo tab stop: el segmento seleccionado (o el primero si ninguno).
+  assert.match(block, /tabIndex=\{active \|\| \(!selected && option === ACCESS_INVITE_DAY_OPTIONS\[0\]\) \? 0 : -1\}/);
+  // El pie dice la fecha real, no solo el número de días.
+  assert.match(block, /caduca \$\{formatDateTime\(Date\.now\(\) \+ expiry\.days \* 86_400_000\)\}/);
 });
 
 test("el estado del enlace se lee una vez por apertura, nunca por sondeo", () => {

@@ -1,26 +1,26 @@
 {
   "v": 1,
-  "version": "1.3.22",
+  "version": "1.3.23",
   "channel": "stable",
-  "releasedAt": "2026-11-28T18:59:32.952Z",
-  "notes": "Equipo · enlaces de acceso: la empresa mantiene un solo enlace activo por trabajador. Al pulsar «Generar enlace» se pregunta por cuánto tiempo (1, 7 o 30 días, o sin caducidad); esa preferencia se guarda en la empresa y se ve igual desde todos los dispositivos. Los enlaces caducados dejan de mostrarse y se eliminan, y el dispositivo que los usaba al volver a entrar recibe el aviso de que su enlace expiró.\n\nEquipo · activación: el enlace y el QR se generan solo cuando se piden. Antes bastaba abrir el diálogo para crear un código nuevo, que invalidaba el del otro teléfono. Si la activación falla, la pantalla ahora dice la causa real (por ejemplo que la empresa llegó al límite de trabajadores de su plan) en lugar del genérico «No se pudo activar el equipo».\n\nSincronización: se eliminó un ajuste invisible que congelaba la cola offline. Mientras estaba activo, las acciones pendientes nunca se enviaban aunque hubiera wifi. Ahora todo lo pendiente se sincroniza al recuperar la conexión, como promete la pantalla de estado.\n\nSincronización: las operaciones de configuración pendientes tienen nombre en español («Configuración de la empresa», «Configuración del ticket», «Revocar enlace de acceso») para saber qué es cada acción sin leer el nombre interno.\n\nSe retira la sección CNGL-TEM.",
+  "releasedAt": "2026-11-28T20:21:33.553Z",
+  "notes": "Equipo · enlaces de acceso: la pantalla dejó de ser un historial. Ahora se ve únicamente el enlace activo y, debajo, una línea con el último enlace que se cerró y cuánto duró («Último enlace: duró 7 días · caducó 28 nov 2026, 1:22 p. m.»). Los demás enlaces cerrados ya no ocupan espacio y se quitó el párrafo que explicaba lo mismo.\n\nEquipo · selector de duración: rediseñado como un control compacto de cinco segmentos (1 d, 7 d, 30 d, 90 d y ∞ sin caducidad). Cada segmento mide 44 px de alto para tocarlo bien desde el móvil, se recorre con las flechas del teclado y el pie indica la fecha y la hora exactas en las que caducará el enlace, no solo la cantidad de días.\n\nSincronización: los cambios de configuración de empresa se guardan en orden, uno detrás de otro. Al mover rápido el selector de duración, dos guardados se cruzaban y la nube se quedaba con el valor anterior; así era posible que un teléfono mostrara 90 días y el otro 1. Ahora el último clic es el que gana en todos los dispositivos.",
   "rollout": 100,
   "artifacts": [
     {
       "platform": "windows",
       "name": "PALMYRA-POS-Setup.exe",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.22/PALMYRA-POS-Setup.exe",
-      "sha256": "cb1a401b0ccfba2ed9b240ab675e123221fb66377124e3e23fea755bc54613f0",
-      "bytes": 114588925
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.23/PALMYRA-POS-Setup.exe",
+      "sha256": "c35d7da8f9be6d5dac5875073cfa7640c44893bae36c2023e8c876a8bb9bec6e",
+      "bytes": 114589035
     },
     {
       "platform": "android",
       "name": "PALMYRA-Android.apk",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.22/PALMYRA-Android.apk",
-      "sha256": "53272cfb4ceaf2e08140c8d18818e3ad7e7b3e4774f6c024b49d5bd8ce0b6b0b",
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.23/PALMYRA-Android.apk",
+      "sha256": "07c89366c610c04067d375259eb65ff6c799759225c9da5a19ad99e3f7b04013",
       "bytes": 2720931
     }
   ],
   "keyId": "palmyra-stable-2026-11",
-  "signature": "f7p7kZfOt0RpddlIq1d_d2ESpWajWAJaRD-b-aTuSmJvr8Vnc7VZHR9M_RzomhvIGXxJwwRMbL7OM1czhoESbQ"
+  "signature": "adtbfr6DhrXxSbrSR8Nuiy0DJG11O0f--2XPqib56l4c4m2-zJ6UZVJQ3t8kZtLyf6TMrM00BIZM5J7RMDNl7g"
 }

@@ -661,7 +661,7 @@ export async function pushSalarySettlementToSupabase(
   }
 }
 
-async function updateCompanySettings(patch:Record<string,any>){
+async function writeCompanySettings(patch:Record<string,any>){
   const supabase=await onlineClient();
   const {companyId}=await getActiveTenant();
   const {data:existing,error:readError}=await supabase.from('company_settings').select('settings').eq('company_id',companyId).maybeSingle();
@@ -674,8 +674,19 @@ async function updateCompanySettings(patch:Record<string,any>){
   },{onConflict:'company_id'});
   if(error)throw error;
 }
-export async function pushReceiptConfigToSupabase(config:ReceiptConfig){try{await updateCompanySettings({receiptConfig:config});return true;}catch(e:any){await queue('receipt_config',config,'global');return false;}}
-export async function pushStoreConfigToSupabase(config:StoreConfig&Record<string,any>){try{await updateCompanySettings({storeConfig:config});return true;}catch(e:any){await queue('store_config',config,'global');return false;}}
+// Es un read-modify-write sobre UNA fila: dos guardados seguidos (mover rapido el
+// selector de caducidad) se cruzaban y la nube se quedaba con el valor anterior,
+// que es justo la divergencia entre dispositivos que este cambio queria eliminar.
+// La cola deja el ultimo clic como el ultimo write.
+let settingsWriteTail:Promise<void>=Promise.resolve();
+function queueCompanySettings(patch:Record<string,any>){
+  const run=()=>writeCompanySettings(patch);
+  const next=settingsWriteTail.then(run,run);
+  settingsWriteTail=next.then(()=>undefined,()=>undefined);
+  return next;
+}
+export async function pushReceiptConfigToSupabase(config:ReceiptConfig){try{await queueCompanySettings({receiptConfig:config});return true;}catch(e:any){await queue('receipt_config',config,'global');return false;}}
+export async function pushStoreConfigToSupabase(config:StoreConfig&Record<string,any>){try{await queueCompanySettings({storeConfig:config});return true;}catch(e:any){await queue('store_config',config,'global');return false;}}
 
 export async function deleteTransactionFromSupabase(id:string){
   try{const supabase=await onlineClient();const {companyId}=await getActiveTenant();const {error}=await supabase.rpc('palmyra_void_sale',{p_sale_id:id,p_company_id:companyId,p_reason:'Anulación desde PALMYRA'});if(error)throw error;return true;}catch{return false;}

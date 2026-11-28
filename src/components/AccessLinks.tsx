@@ -1,18 +1,18 @@
-import React from "react";
-import { Check, Clock, Link2, RefreshCw, X } from "lucide-react";
+import React, { useRef } from "react";
+import { Clock, History, Link2, RefreshCw, X } from "lucide-react";
 import {
   ACCESS_INVITE_DAY_OPTIONS,
   accessLinkStatus,
+  accessLinkWindow,
   describeAccessLink,
   resolveAccessInviteExpiry,
-  type AccessLinkStatus,
   type DeviceAccessLink
 } from "../services/deviceAccess";
 
 interface AccessLinksProps {
   /**
-   * Enlaces vivos leídos del servidor. `null` significa que todavía no se pudieron
-   * leer (sin red o migración pendiente): la UI no debe inventar que no hay.
+   * Enlaces leídos del servidor. `null` significa que todavía no se pudieron leer
+   * (sin red o migración pendiente): la UI no debe inventar que no hay.
    */
   links: DeviceAccessLink[] | null;
   loading?: boolean;
@@ -21,37 +21,45 @@ interface AccessLinksProps {
   onRevoke?: (ids: string[]) => void;
 }
 
-const STATUS_CLASS: Record<AccessLinkStatus, string> = {
-  active: "border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-900/60 dark:bg-violet-950/30 dark:text-violet-300",
-  used: "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300",
-  expired: "border-base bg-subtle text-muted"
-};
-
-const STATUS_WORD: Record<AccessLinkStatus, string> = {
-  active: "Activo",
-  used: "Usado",
-  expired: "Caducado"
-};
-
 function formatDate(value: number): string {
   return new Date(value).toLocaleDateString("es-CU", {
     day: "2-digit", month: "short", year: "numeric"
   });
 }
 
+function formatDateTime(value: number): string {
+  return new Date(value).toLocaleString("es-CU", {
+    day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit"
+  });
+}
+
+/** Cuándo dejó de servir un enlace: al usarlo o al caducar, lo que ocurriera antes. */
+function closedAt(link: DeviceAccessLink): number {
+  if (link.usedAt && link.expiresAt !== null) return Math.max(link.createdAt, Math.min(link.usedAt, link.expiresAt));
+  return Math.max(link.createdAt, link.usedAt ?? link.expiresAt ?? link.createdAt);
+}
+
+/** «Último enlace: duró 7 días · caducó 28 nov 2026, 1:22 p. m.» */
+function lastClosedLine(link: DeviceAccessLink): string {
+  const window = accessLinkWindow(link);
+  const lasted = window.days === null ? "sin caducidad" : `duró ${window.label}`;
+  if (accessLinkStatus(link) === 'used') return `Último enlace: ${lasted} · se usó ${formatDateTime(link.usedAt as number)}`;
+  return `Último enlace: ${lasted} · caducó ${formatDateTime(link.expiresAt as number)}`;
+}
+
 /**
- * Enlaces ACTIVOS de un trabajador, leídos de `list_device_access_links`. El
- * servidor ya no muestra los caducados: los elimina, así que aquí solo hay
- * enlaces que todavía sirven. Lo usan las dos superficies de Equipo (el diálogo
- * del menú de la fila y la pestaña «Acceso» del editor) para que ambas pinten la
- * misma lista.
+ * Enlaces de un trabajador leídos de `list_device_access_links`.
  *
- * El token en claro no aparece aquí ni puede aparecer: se entrega una sola vez,
- * al crearlo.
+ * Solo se muestra lo que sirve para decidir: el enlace ACTIVO y UNA línea con el
+ * último que se cerró y cuánto duró. El resto del historial no pinta aquí, y el
+ * token en claro no puede aparecer: se entrega una sola vez, al crearlo.
  */
 export default function AccessLinks({ links, loading, revoking, error, onRevoke }: AccessLinksProps) {
   const rows = links || [];
-  const liveIds = rows.filter(link => accessLinkStatus(link) === 'active').map(link => link.id);
+  const live = rows.filter(link => accessLinkStatus(link) === 'active');
+  const lastClosed = rows
+    .filter(link => accessLinkStatus(link) !== 'active')
+    .sort((a, b) => closedAt(b) - closedAt(a))[0];
 
   return (
     <div className="rounded-2xl border border-base bg-subtle p-3">
@@ -63,7 +71,7 @@ export default function AccessLinks({ links, loading, revoking, error, onRevoke 
         <span className="text-[10px] font-black text-muted" aria-live="polite">
           {loading
             ? "Consultando…"
-            : `${liveIds.length} ${liveIds.length === 1 ? "enlace activo" : "enlaces activos"}`}
+            : `${live.length} ${live.length === 1 ? "enlace activo" : "enlaces activos"}`}
         </span>
       </div>
 
@@ -77,38 +85,45 @@ export default function AccessLinks({ links, loading, revoking, error, onRevoke 
             ? "No se pudo consultar el estado de los enlaces en el servidor."
             : "Este trabajador no tiene enlaces de acceso activos."}
         </p>
+      ) : live.length === 0 ? (
+        <p className="mt-2 text-[11px] font-bold leading-5 text-muted">
+          Ningún enlace activo. Genera uno cuando necesites activar otro dispositivo.
+        </p>
       ) : (
         <ul className="mt-2 space-y-1.5">
-          {rows.map(link => {
-            const status = accessLinkStatus(link);
-            return (
-              <li key={link.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-black ${STATUS_CLASS[status]}`}>
-                  {status === 'used' && <Check className="h-3 w-3 shrink-0" aria-hidden="true" />}
-                  {STATUS_WORD[status]}
-                </span>
-                <span className="min-w-0 flex-1 text-[11px] font-bold leading-5 text-primary">
-                  {describeAccessLink(link)}
-                  <span className="block text-[10px] font-bold text-muted">Creado {formatDate(link.createdAt)}</span>
-                </span>
-                {status === 'active' && onRevoke && (
-                  <button
-                    type="button"
-                    onClick={() => onRevoke([link.id])}
-                    disabled={revoking}
-                    aria-label={`Revocar enlace de acceso creado el ${formatDate(link.createdAt)}`}
-                    className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-base bg-secondary px-2.5 text-[10px] font-black uppercase tracking-wider text-[var(--danger)] disabled:opacity-55"
-                  >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" /> Revocar
-                  </button>
-                )}
-              </li>
-            );
-          })}
+          {live.map(link => (
+            <li key={link.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-black text-violet-700 dark:border-violet-900/60 dark:bg-violet-950/30 dark:text-violet-300">
+                Activo
+              </span>
+              <span className="min-w-0 flex-1 text-[11px] font-bold leading-5 text-primary">
+                {describeAccessLink(link)}
+                <span className="block text-[10px] font-bold text-muted">Creado {formatDate(link.createdAt)}</span>
+              </span>
+              {onRevoke && (
+                <button
+                  type="button"
+                  onClick={() => onRevoke([link.id])}
+                  disabled={revoking}
+                  aria-label={`Revocar enlace de acceso creado el ${formatDate(link.createdAt)}`}
+                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-base bg-secondary px-2.5 text-[10px] font-black uppercase tracking-wider text-[var(--danger)] disabled:opacity-55"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" /> Revocar
+                </button>
+              )}
+            </li>
+          ))}
         </ul>
       )}
 
-      {liveIds.length > 0 && (
+      {lastClosed && (
+        <p className="mt-2 inline-flex items-start gap-1.5 text-[10px] font-bold leading-4 text-muted">
+          <History className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          {lastClosedLine(lastClosed)}
+        </p>
+      )}
+
+      {live.length > 0 && (
         <p className="mt-2 inline-flex items-start gap-1.5 text-[10px] font-bold leading-4 text-amber-700 dark:text-amber-300">
           <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           Solo puede haber un enlace activo. Para generar otro, revoca y elimina este primero.
@@ -118,11 +133,6 @@ export default function AccessLinks({ links, loading, revoking, error, onRevoke 
       {error && (
         <p className="mt-2 text-[11px] font-bold leading-5 text-[var(--danger)]">{error}</p>
       )}
-
-      <p className="mt-2 text-[10px] font-bold leading-4 text-muted">
-        Cada enlace funciona una sola vez y se elimina al caducar: al día siguiente el
-        dispositivo que lo abra verá que el enlace caducó.
-      </p>
     </div>
   );
 }
@@ -136,37 +146,85 @@ interface AccessLinkDurationProps {
   onCancel: () => void;
 }
 
+/** Etiqueta corta del segmento: «1 d», «30 d», «∞». El texto completo va en aria-label. */
+function segmentLabel(option: number): string {
+  return option === 0 ? "∞" : `${option} d`;
+}
+
 /**
  * Pregunta la duración ANTES de cuajar el token. El dueño elegía «1 día» en un
  * móvil y el otro generaba 7 porque la opción vivía en memoria del componente;
  * ahora el tiempo se elige en el momento de generar y se guarda como preferencia
  * de empresa, así que el selector arranca igual en todos los dispositivos.
+ *
+ * Es un `radiogroup` de 5 segmentos: la flecha izquierda/derecha mueve la
+ * selección y el pie dice la fecha real de caducidad, no solo el número de días.
  */
 export function AccessLinkDuration({ days, busy, onPick, onConfirm, onCancel }: AccessLinkDurationProps) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const expiry = resolveAccessInviteExpiry(days);
+  const selected = ACCESS_INVITE_DAY_OPTIONS.some(option => option === days);
+
+  const pick = (option: number) => {
+    onPick(option);
+    // En un radiogroup el foco sigue a la selección: si no, la flecha mueve el
+    // anillo pero la lectura sigue en el segmento anterior.
+    trackRef.current?.querySelector<HTMLButtonElement>(`[data-days="${option}"]`)?.focus();
+  };
+
+  const move = (step: number) => {
+    const options = ACCESS_INVITE_DAY_OPTIONS;
+    const from = options.indexOf(days as (typeof options)[number]);
+    pick(options[(((from < 0 ? 0 : from) + step) % options.length + options.length) % options.length]);
+  };
+
+  const caption = expiry.perpetual
+    ? "Sin caducidad: sirve hasta que lo revoques · un solo uso"
+    : `${expiry.label} · caduca ${formatDateTime(Date.now() + expiry.days * 86_400_000)} · un solo uso`;
+
   return (
-    <div className="rounded-2xl border border-base bg-secondary p-3" role="group" aria-label="Tiempo del enlace de acceso">
+    <div className="rounded-2xl border border-base bg-secondary p-3">
       <p className="text-[10px] font-black uppercase tracking-wider text-muted">¿Por cuánto tiempo?</p>
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div
+        ref={trackRef}
+        role="radiogroup"
+        aria-label="Duración del enlace de acceso"
+        onKeyDown={event => {
+          if (event.key === "ArrowRight" || event.key === "ArrowUp") { event.preventDefault(); move(1); }
+          else if (event.key === "ArrowLeft" || event.key === "ArrowDown") { event.preventDefault(); move(-1); }
+          else if (event.key === "Home") { event.preventDefault(); pick(ACCESS_INVITE_DAY_OPTIONS[0]); }
+          else if (event.key === "End") { event.preventDefault(); pick(ACCESS_INVITE_DAY_OPTIONS[ACCESS_INVITE_DAY_OPTIONS.length - 1]); }
+        }}
+        className="mt-2 grid grid-cols-5 gap-1 rounded-2xl border border-base bg-subtle p-1"
+      >
         {ACCESS_INVITE_DAY_OPTIONS.map(option => {
           const active = option === days;
           return (
             <button
               key={option}
               type="button"
-              aria-pressed={active}
+              role="radio"
+              aria-checked={active}
+              aria-label={resolveAccessInviteExpiry(option).label}
+              data-days={option}
+              tabIndex={active || (!selected && option === ACCESS_INVITE_DAY_OPTIONS[0]) ? 0 : -1}
               disabled={busy}
-              onClick={() => onPick(option)}
-              className={`h-8 rounded-full border px-3 text-[10px] font-black uppercase tracking-wider disabled:opacity-55 ${
+              onClick={() => pick(option)}
+              className={`h-11 rounded-xl text-xs font-black tabular-nums transition-colors disabled:opacity-55 ${
                 active
-                  ? "border-violet-600 bg-violet-600 text-white"
-                  : "border-base bg-subtle text-primary"
+                  ? "bg-violet-600 text-white shadow-sm shadow-violet-600/25"
+                  : "text-primary hover:bg-secondary"
               }`}
             >
-              {resolveAccessInviteExpiry(option).label}
+              {segmentLabel(option)}
             </button>
           );
         })}
       </div>
+      <p className="mt-2 inline-flex items-start gap-1.5 text-[11px] font-bold leading-4 text-muted">
+        <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        {caption}
+      </p>
       <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
         <button
           type="button"
