@@ -1,6 +1,6 @@
-import { Activity, AlertCircle, ArrowUpRight, Building2, CalendarClock, Check, CircleDollarSign, DatabaseZap, ShieldCheck, TicketCheck, UserRound, Wallet } from "lucide-react";
+import { Activity, AlertCircle, ArrowUpRight, Building2, CalendarClock, Check, CircleDollarSign, DatabaseZap, ShieldCheck, TicketCheck, UserRound, UsersRound, Wallet } from "lucide-react";
 import type { AdminContext } from "./types";
-import { Badge, Empty, Kpi, SectionCard, fmtDay, fmtMoney, statusLabel } from "./ui";
+import { Badge, Empty, Kpi, SectionCard, fmtDate, fmtDay, fmtMoney, statusLabel } from "./ui";
 
 export default function OverviewPanel({ ctx }: { ctx: AdminContext }) {
   const { overview, companies, usage, pendingRequests, goTo } = ctx;
@@ -10,6 +10,8 @@ export default function OverviewPanel({ ctx }: { ctx: AdminContext }) {
     { count: overview?.expiring_7d ?? 0, text: "plan(es) pagados vencen en 7 días", tab: "empresas" as const },
     { count: overview?.support_open ?? 0, text: "ticket(s) de soporte sin atender", tab: "soporte" as const },
     { count: overview?.open_invoices ?? 0, text: `factura(s) abiertas por ${fmtMoney(overview?.open_invoice_amount, "USD")}`, tab: "planes" as const },
+    { count: overview?.invitations_pending ?? 0, text: "invitación(es) de personal pendientes", tab: "empresas" as const },
+    { count: overview?.device_links_active ?? 0, text: "enlace(s) de acceso vivos", tab: "empresas" as const },
   ];
 
   const renderGb = Number(usage?.render?.bandwidthGb);
@@ -28,6 +30,7 @@ export default function OverviewPanel({ ctx }: { ctx: AdminContext }) {
         <Kpi label="Activas" value={overview?.companies_active ?? 0} detail={`${overview?.companies_setup ?? 0} en configuración`} icon={<ShieldCheck className="h-4 w-4" />} tone="green" />
         <Kpi label="Suspendidas" value={overview?.companies_suspended ?? 0} detail={`${overview?.companies_pending_payment ?? 0} con pago pendiente`} icon={<AlertCircle className="h-4 w-4" />} tone="red" />
         <Kpi label="Cobrado 30 días" value={fmtMoney(overview?.payments_30d_amount, "USD")} detail={`${overview?.payments_30d_count ?? 0} pago(s) registrados`} icon={<CalendarClock className="h-4 w-4" />} tone="amber" />
+        <Kpi label="Altas de personal (30 días)" value={overview?.employees_new_30d ?? "—"} detail={`${overview?.employees_total ?? "—"} empleado(s) en total`} icon={<UsersRound className="h-4 w-4" />} tone="green" />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[1.1fr_.9fr]">
@@ -61,6 +64,29 @@ export default function OverviewPanel({ ctx }: { ctx: AdminContext }) {
           )}
         </SectionCard>
       </div>
+
+      <SectionCard title="Altas de personal recientes" subtitle="Empleados, invitaciones y enlaces de acceso en todo el sistema" icon={<UsersRound className="h-4 w-4" />}>
+        {!overview?.staff_recent || overview.staff_recent.length === 0 ? (
+          <div className="space-y-2">
+            <Empty title="Sin altas de personal registradas todavía" description="Cuando una empresa dé de alta un empleado o genere un enlace aparecerá aquí." />
+            <div className="text-center">
+              <button type="button" onClick={() => goTo("empresas")} className="text-[10px] font-black text-violet-600">Ver empresas</button>
+            </div>
+          </div>
+        ) : (
+          <div className="divide-y divide-[color:var(--border-base)]">
+            {overview.staff_recent.map((event, index) => (
+              <div key={`${event.kind}-${event.at}-${index}`} className="flex items-start justify-between gap-2 py-2.5">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-black text-primary">{event.label}</p>
+                  <p className="truncate text-[10px] font-bold text-muted">{event.company_name || "Plataforma"} · {event.detail || ""}</p>
+                </div>
+                <p className="shrink-0 text-[10px] font-bold text-muted">{fmtDate(event.at)}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </SectionCard>
 
       <SectionCard title="Consumo de infraestructura" subtitle="Render y Supabase Free, con alerta al 80 % del límite" icon={<Activity className="h-4 w-4" />}>
         {!usage ? (

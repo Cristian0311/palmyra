@@ -180,7 +180,11 @@ function UserDetailModal({ user, onClose }: { user: PlatformUser; onClose: () =>
                 <div key={employee.id} className="mt-1.5 flex items-center justify-between gap-2 border-b border-base pb-1.5 last:border-0">
                   <div className="min-w-0">
                     <p className="truncate text-[11px] font-black text-primary">{employee.full_name || employee.employee_code || "Empleado"}</p>
-                    <p className="truncate text-[9px] font-bold text-muted">{employee.company_name || "Empresa"} · {employee.employee_code || "Sin código"}</p>
+                    <p className="truncate text-[9px] font-bold text-muted">
+                      {employee.company_name || "Empresa"} · {employee.employee_code || "Sin código"}
+                      {employee.role_name ? ` · ${employee.role_name}` : ""}
+                      {employee.has_account === false ? " · Solo POS local" : employee.login_email ? ` · ${employee.login_email}` : ""}
+                    </p>
                   </div>
                   <Badge status={employee.active ? "active" : "suspended"} />
                 </div>

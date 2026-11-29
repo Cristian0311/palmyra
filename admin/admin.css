@@ -519,6 +519,8 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .admin-member-row:first-child { border-top:0; }
 .admin-member-row strong { display:block; font-size:10px; color:var(--admin-deep); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .admin-member-row span { display:block; margin-top:2px; color:#9a8fa6; font-size:8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.admin-member-row__meta { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:3px 14px; padding-top:1px; }
+.admin-member-row__meta span { display:inline; margin-top:0; }
 .admin-console-summary .admin-status { flex:0 0 auto; }
 
 @media (max-width: 1100px) {

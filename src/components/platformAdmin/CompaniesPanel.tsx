@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Ban, CalendarClock, Check, ChevronRight, Package, Store, Users, Warehouse } from "lucide-react";
 import { setPlatformCompanyStatus } from "../../services/platformAdmin";
-import { assignPlatformCompanyPlan, loadPlatformCompanyDetail, type PlatformCompanyDetail, type PlatformPlan } from "../../services/platformAdminConsole";
+import { assignPlatformCompanyPlan, loadPlatformCompanyDetail, loadPlatformCompanyEmployees, loadPlatformCompanyStaffActivity, type PlatformCompanyDetail, type PlatformEmployee, type PlatformPlan, type PlatformStaffEvent } from "../../services/platformAdminConsole";
 import type { AdminContext, CompanyLite, PlanRequestLite } from "./types";
 import { Badge, ConfirmDialog, Empty, FilterTabs, Modal, Pager, SearchBox, SectionCard, fmtDate, fmtDay, fmtMoney, methodLabel, pageSlice, statusLabel } from "./ui";
 
@@ -160,10 +160,16 @@ function CompanyDetailModal({ company, plans, onClose, onChanged }: { company: C
   const [step, setStep] = useState<"form" | "confirm">("form");
   const [applying, setApplying] = useState(false);
   const [message, setMessage] = useState("");
+  const [employees, setEmployees] = useState<PlatformEmployee[] | null>(null);
+  const [employeesError, setEmployeesError] = useState("");
+  const [staffEvents, setStaffEvents] = useState<PlatformStaffEvent[] | null>(null);
+  const [staffError, setStaffError] = useState("");
 
   const load = async () => {
     setLoading(true);
     setError("");
+    setEmployeesError("");
+    setStaffError("");
     try {
       const next = await loadPlatformCompanyDetail(company.id);
       setDetail(next);
@@ -173,6 +179,12 @@ function CompanyDetailModal({ company, plans, onClose, onChanged }: { company: C
     } finally {
       setLoading(false);
     }
+    loadPlatformCompanyEmployees(company.id)
+      .then((data) => setEmployees(data.employees))
+      .catch((err: any) => setEmployeesError(err?.message || "No se pudo cargar el equipo."));
+    loadPlatformCompanyStaffActivity(company.id, 30)
+      .then((data) => setStaffEvents(data.events))
+      .catch((err: any) => setStaffError(err?.message || "No se pudo cargar la actividad de personal."));
   };
 
   useEffect(() => { void load(); }, [company.id]);
@@ -261,6 +273,47 @@ function CompanyDetailModal({ company, plans, onClose, onChanged }: { company: C
             <p className="mt-1.5 text-[9px] leading-4 text-muted">Mismo plan: extiende desde el vencimiento actual. Plan distinto: reinicia el período. Anula solicitudes y facturas abiertas.</p>
           </div>
 
+          <SectionCard title="Equipo" subtitle="Empleados de la empresa y su estado de acceso" icon={<Users className="h-4 w-4" />}>
+            <div className="flex flex-wrap gap-2 text-[10px] font-bold text-muted">
+              {[
+                ["Empleados", `${employees?.length ?? "—"} de ${detail.counts.employees_total ?? "—"}`],
+                ["Altas 30 días", detail.counts.employees_new_30d ?? "—"],
+                ["Invitaciones pendientes", detail.counts.invitations_pending ?? "—"],
+                ["Enlaces vivos", detail.counts.device_links_active ?? "—"],
+              ].map(([label, value]) => (
+                <span key={String(label)} className="rounded-xl border border-base bg-primary px-2.5 py-1.5">
+                  <strong className="text-primary">{value as string | number}</strong> · {label}
+                </span>
+              ))}
+            </div>
+            <div className="mt-3">
+              {employeesError ? <div className="rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-[11px] font-bold text-rose-700">{employeesError}</div> : null}
+              {employees === null && !employeesError ? <p className="text-xs font-bold text-muted">Cargando equipo…</p> : null}
+              {employees !== null ? (
+                employees.length === 0 ? (
+                  <Empty title="Sin empleados registrados" description="Esta empresa todavía no tiene fichas de empleado." />
+                ) : (
+                  <div className="divide-y divide-[color:var(--border-base)]">
+                    {employees.map((employee) => (
+                      <div key={employee.id} className="flex items-start justify-between gap-2 py-2.5">
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-black text-primary">{employee.full_name || "Sin nombre"} <span className="font-bold text-muted">{employee.employee_code ? `· ${employee.employee_code}` : ""}</span></p>
+                          <p className="truncate text-[10px] font-bold text-muted">
+                            {employee.role_name ? `${employee.role_name} · ` : ""}
+                            {employee.has_account === false ? "Solo POS local" : employee.login_email ? `con cuenta (${employee.login_email})` : "Sin cuenta"}
+                            {employee.warehouse_names && employee.warehouse_names.length > 0 ? ` · ${employee.warehouse_names.join(", ")}` : ""}
+                          </p>
+                          <p className="truncate text-[10px] font-bold text-muted">Alta {fmtDate(employee.created_at)} · Contraseña POS: {employee.has_pos_password === undefined ? "—" : employee.has_pos_password ? "sí" : "no"}</p>
+                        </div>
+                        <Badge status={employee.active ? "active" : "suspended"} />
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : null}
+            </div>
+          </SectionCard>
+
           <div className="grid gap-3 lg:grid-cols-3">
             <HistoryBlock title="Solicitudes" empty="Sin solicitudes." items={detail.requests.map((request: PlanRequestLite) => ({
               key: request.id, title: request.plan_name || request.plan_code || "Plan", meta: `${request.billing_months || 1} mes(es) · ${fmtDate(request.requested_at)}`, status: request.status, amount: fmtMoney(request.quoted_amount, request.quoted_currency || "USD"),
@@ -272,6 +325,28 @@ function CompanyDetailModal({ company, plans, onClose, onChanged }: { company: C
               key: payment.id, title: fmtMoney(payment.amount, payment.currency), meta: `${methodLabel(payment.payment_method)} · ${fmtDate(payment.paid_at || payment.created_at)}`, status: payment.status, amount: payment.reference || "Sin referencia",
             }))} />
           </div>
+
+          <SectionCard title="Actividad de personal" subtitle="Últimos movimientos de empleados, invitaciones y enlaces" icon={<Users className="h-4 w-4" />}>
+            {staffError ? <div className="rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-[11px] font-bold text-rose-700">{staffError}</div> : null}
+            {!staffError && staffEvents === null ? <p className="text-xs font-bold text-muted">Cargando actividad…</p> : null}
+            {staffEvents !== null ? (
+              staffEvents.length === 0 ? (
+                <Empty title="Sin actividad de personal" description="Aún no hay movimientos de equipo en esta empresa." />
+              ) : (
+                <div className="divide-y divide-[color:var(--border-base)]">
+                  {staffEvents.map((event, index) => (
+                    <div key={`${event.kind}-${event.at}-${index}`} className="flex items-start justify-between gap-2 py-2.5">
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-black text-primary">{event.label}</p>
+                        <p className="truncate text-[10px] font-bold text-muted">{event.detail || ""}</p>
+                      </div>
+                      <p className="shrink-0 text-[10px] font-bold text-muted">{fmtDate(event.at)}</p>
+                    </div>
+                  ))}
+                </div>
+              )
+            ) : null}
+          </SectionCard>
         </div>
       ) : null}
 

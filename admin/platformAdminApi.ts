@@ -56,6 +56,13 @@ export type PlatformOverview = {
   support_open: number;
   support_in_progress: number;
   users_total: number;
+  employees_total?: number;
+  employees_new_30d?: number;
+  invitations_pending?: number;
+  device_links_active?: number;
+  devices_active?: number;
+  licenses_active?: number;
+  staff_recent?: PlatformStaffEvent[];
 };
 
 export type PlatformSnapshot = {
@@ -112,7 +119,15 @@ export type PlatformCompanyDetail = {  company: {
     grace_ends_at?: string | null;
     cancelled_at?: string | null;
   } | null;
-  counts: { products: number; employees: number; warehouses: number };
+  counts: {
+    products: number;
+    employees: number;
+    warehouses: number;
+    employees_total?: number;
+    employees_new_30d?: number;
+    invitations_pending?: number;
+    device_links_active?: number;
+  };
   requests: Array<{
     id: string;
     status: string;
@@ -166,7 +181,16 @@ export type PlatformCompanyConsole = {
     limits: Record<string, unknown>;
     features: Record<string, unknown>;
   } | null;
-  counts: { products: number; employees: number; warehouses: number; devices: number };
+  counts: {
+    products: number;
+    employees: number;
+    warehouses: number;
+    devices: number;
+    employees_total?: number;
+    employees_new_30d?: number;
+    invitations_pending?: number;
+    device_links_active?: number;
+  };
   owner: { user_id: string; full_name?: string | null; email?: string | null; phone?: string | null } | null;
   members: Array<{
     user_id: string;
@@ -176,7 +200,13 @@ export type PlatformCompanyConsole = {
     is_owner?: boolean | null;
     status?: string | null;
     roles?: string | null;
+    joined_at?: string | null;
+    last_sign_in_at?: string | null;
   }>;
+  invitations?: PlatformInvitation[];
+  device_links?: PlatformDeviceLink[];
+  devices_detail?: PlatformDeviceRow[];
+  leases?: PlatformLeaseRow[];
   note: { text: string; updated_at?: string | null; updated_by?: string | null } | null;
 };
 
@@ -263,6 +293,82 @@ export type PlatformUserEmployee = {
   full_name?: string | null;
   active?: boolean | null;
   created_at?: string | null;
+  role_name?: string | null;
+  login_email?: string | null;
+  has_account?: boolean;
+};
+
+export type PlatformEmployee = {
+  id: string;
+  employee_code?: string | null;
+  full_name?: string | null;
+  active: boolean;
+  role_id?: string | null;
+  role_name?: string | null;
+  user_id?: string | null;
+  has_account?: boolean;
+  login_email?: string | null;
+  compensation_type?: string | null;
+  base_salary?: number | null;
+  sales_percentage?: number | null;
+  warehouse_ids?: string[] | null;
+  warehouse_names?: string[] | null;
+  has_pos_password?: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type PlatformStaffEvent = {
+  kind: "employee_created" | "invitation_created" | "invitation_accepted" | "invitation_revoked" | "device_link_created" | "device_link_used" | "device_revoked";
+  at: string;
+  label: string;
+  detail?: string | null;
+  company_name?: string | null;
+};
+
+export type PlatformInvitation = {
+  id: string;
+  email?: string | null;
+  status?: string | null;
+  role_name?: string | null;
+  created_at?: string | null;
+  expires_at?: string | null;
+  accepted_at?: string | null;
+  accepted_email?: string | null;
+  employee_name?: string | null;
+};
+
+export type PlatformDeviceLink = {
+  id: string;
+  employee_id?: string | null;
+  employee_name?: string | null;
+  created_at?: string | null;
+  expires_at?: string | null;
+  used_at?: string | null;
+  used_by_device?: string | null;
+  active?: boolean;
+};
+
+export type PlatformDeviceRow = {
+  id: string;
+  name?: string | null;
+  user_id?: string | null;
+  user_email?: string | null;
+  last_seen_at?: string | null;
+  active?: boolean;
+  revoked_at?: string | null;
+  revocation_reason?: string | null;
+};
+
+export type PlatformLeaseRow = {
+  device_id: string;
+  plan_code?: string | null;
+  billing_months?: number | null;
+  issued_at?: string | null;
+  expires_at?: string | null;
+  revoked_at?: string | null;
+  revoked_reason?: string | null;
+  active?: boolean;
 };
 
 export type PlatformUserDetail = {
@@ -476,6 +582,40 @@ export async function loadCompanyConsole(companyId: string): Promise<PlatformCom
   const { data, error } = await withTimeout(supabase.rpc("get_platform_company_console", { p_company_id: companyId }), 20_000, "La consola de la empresa");
   if (error) throw new Error(adminErrorMessage(error));
   return data as PlatformCompanyConsole;
+}
+
+export async function loadPlatformCompanyEmployees(companyId: string, limit = 200, offset = 0): Promise<{ employees: PlatformEmployee[]; total: number }> {
+  const supabase = await assertPlatformAdmin();
+  const { data, error } = await withTimeout(
+    supabase.rpc("get_platform_company_employees", {
+      p_company_id: companyId,
+      p_limit: limit,
+      p_offset: offset,
+    }),
+    20_000,
+    "La lista de empleados",
+  );
+  if (error) throw new Error(adminErrorMessage(error));
+  const value = (data || {}) as Partial<{ employees: PlatformEmployee[]; total: number }>;
+  return {
+    employees: Array.isArray(value.employees) ? value.employees : [],
+    total: typeof value.total === "number" ? value.total : 0,
+  };
+}
+
+export async function loadPlatformCompanyStaffActivity(companyId: string, limit = 60): Promise<{ events: PlatformStaffEvent[] }> {
+  const supabase = await assertPlatformAdmin();
+  const { data, error } = await withTimeout(
+    supabase.rpc("get_platform_company_staff_activity", {
+      p_company_id: companyId,
+      p_limit: limit,
+    }),
+    20_000,
+    "La actividad de personal",
+  );
+  if (error) throw new Error(adminErrorMessage(error));
+  const value = (data || {}) as Partial<{ events: PlatformStaffEvent[] }>;
+  return { events: Array.isArray(value.events) ? value.events : [] };
 }
 
 export async function updateCompanyProfile(

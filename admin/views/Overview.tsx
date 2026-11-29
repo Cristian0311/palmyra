@@ -9,13 +9,19 @@ import {
   Check,
   CircleDollarSign,
   CreditCard,
+  Link2,
+  Mail,
+  MailCheck,
+  MailX,
+  MonitorX,
   RefreshCw,
   ShieldCheck,
   TicketCheck,
+  UserPlus,
   Users,
   Wallet,
 } from "lucide-react";
-import type { PlatformSnapshot } from "../platformAdminApi";
+import type { PlatformSnapshot, PlatformStaffEvent } from "../platformAdminApi";
 import { Button, EmptyPanel, StatCard, formatDate, formatMoney, statusLabel } from "../shared";
 
 type Shortcut = { id: "companies" | "users" | "billing" | "support" | "audit"; label: string; hint: string; icon: typeof BarChart3 };
@@ -54,6 +60,21 @@ export default function Overview({
       .slice(0, 5),
     [snapshot.companies],
   );
+
+  const staffRecent = Array.isArray(overview.staff_recent) ? overview.staff_recent : [];
+
+  const staffEventIcon = (kind: PlatformStaffEvent["kind"]) => {
+    switch (kind) {
+      case "employee_created": return UserPlus;
+      case "invitation_created": return Mail;
+      case "invitation_accepted": return MailCheck;
+      case "invitation_revoked": return MailX;
+      case "device_link_created":
+      case "device_link_used": return Link2;
+      case "device_revoked": return MonitorX;
+      default: return UserPlus;
+    }
+  };
 
   const paidPlans = snapshot.companies.filter((company) => ["starter", "growth", "pro"].includes(String(company.plan_code || "")) && ["active", "trialing"].includes(String(company.plan_status || ""))).length;
 
@@ -95,6 +116,13 @@ export default function Overview({
         <StatCard label="Suspendidas" value={overview.companies_suspended ?? 0} detail={`${overview.companies_pending_payment ?? 0} con pago pendiente`} icon={AlertCircle} tone="amber" />
         <StatCard label="Vencen pronto" value={overview.expiring_7d ?? 0} detail="Planes pagados en 7 días" icon={CalendarClock} tone="amber" />
         <StatCard label="Cobrado 30 días" value={formatMoney(overview.payments_30d_amount, "USD")} detail={`${overview.payments_30d_count ?? 0} pago(s) registrados`} icon={Wallet} tone="slate" />
+      </section>
+
+      <section className="admin-stat-grid">
+        <StatCard label="Empleados" value={overview.employees_total ?? "—"} detail="Activos e inactivos en todas las empresas" icon={Users} tone="violet" />
+        <StatCard label="Altas de personal (30 días)" value={overview.employees_new_30d ?? "—"} detail="Empleados creados en el último mes" icon={UserPlus} tone="green" />
+        <StatCard label="Invitaciones pendientes" value={overview.invitations_pending ?? "—"} detail="Invitaciones sin aceptar" icon={Mail} tone="amber" />
+        <StatCard label="Enlaces de acceso vivos" value={overview.device_links_active ?? "—"} detail={`${overview.devices_active ?? "—"} dispositivos activos · ${overview.licenses_active ?? "—"} licencias vigentes`} icon={Link2} tone="slate" />
       </section>
 
       <section className="admin-grid-2">
@@ -156,6 +184,26 @@ export default function Overview({
               </button>
             ))}
           </div>
+        </div>
+      </section>
+
+      <section className="admin-panel">
+        <div className="admin-panel__head"><div><p className="admin-kicker">PERSONAL</p><h2>Altas de personal recientes</h2></div><Button variant="ghost" onClick={() => onNavigate("companies")}>Ver empresas<ArrowRight size={13} /></Button></div>
+        <div className="admin-timeline">
+          {staffRecent.map((event, index) => {
+            const Icon = staffEventIcon(event.kind);
+            return (
+              <div key={`${event.kind}-${event.at}-${index}`} className="admin-timeline__item">
+                <span className="admin-icon-box"><Icon size={14} /></span>
+                <div>
+                  <strong>{event.label}{event.company_name ? <span> · {event.company_name}</span> : null}</strong>
+                  {event.detail ? <span>{event.detail}</span> : null}
+                  <span>{formatDate(event.at)}</span>
+                </div>
+              </div>
+            );
+          })}
+          {staffRecent.length === 0 ? <EmptyPanel title="Sin altas de personal registradas todavía" description="Cuando una empresa dé de alta personal o cree accesos, el evento aparecerá aquí." /> : null}
         </div>
       </section>
 

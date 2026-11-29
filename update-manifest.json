@@ -1,26 +1,26 @@
 {
   "v": 1,
-  "version": "1.3.24",
+  "version": "1.3.25",
   "channel": "stable",
-  "releasedAt": "2026-11-29T00:39:17.241Z",
-  "notes": "Rol empleado: el empleado ya no queda encerrado en la pantalla de apertura de caja. Al entrar, el sidebar muestra exactamente las secciones que su rol tiene permitidas y deja de ver Configuración cuando no tiene permiso. Del resumen del turno, del formulario de apertura y del aviso de «sin sucursales» ahora se puede salir hacia las secciones habilitadas.\n\nSecciones que no abrían: con una versión vieja en caché, pulsar una sección podía dejar la pantalla en blanco. El módulo se reintenta solo y, si sigue roto, la app se refresca una vez para reconciliar los archivos. Nunca se refresca sin conexión, porque ahí el módulo no se puede descargar.\n\nPOS: si el escáner de cámara no se puede cargar, el cajero recibe un aviso claro con el plan B (escribir el código) en lugar de una ventana vacía. Al escanear un producto que en esa sucursal tiene una sola talla o color, el POS vuelve a seleccionarlos automáticamente.\n\nImpresión y portapapeles: el botón de prueba de la impresora térmica ya no se queda mudo cuando no imprime, y el comprobante de auditoría avisa por qué falló. Copiar los datos de un traslado dice la verdad: si el sistema no deja usar el portapapeles, lo informa y pide copiar a mano en vez de anunciar un éxito falso.\n\nAcciones que fallaban en silencio: anulación local de venta, sincronización de garantías, lectura de registros traídos de la nube y cierre de sesión ahora dejan siempre una causa visible en pantalla. Los tiempos de espera de red se registran con su motivo real, no como «signal is aborted without reason».",
+  "releasedAt": "2026-11-29T02:55:05.202Z",
+  "notes": "# PALMYRA POS 1.3.25\n\n## Panel administrativo: ahora ve el personal de cada empresa\n\n- **Empleados por empresa**: el panel (versión web y consola dentro de la app) lista los empleados operativos de cada compañía con su rol, almacenes, estado y fecha de alta.\n- **Altas recientes**: un feed conjunto muestra cuándo entró un empleado, se envió o aceptó una invitación y se generó o usó un enlace de acceso a un equipo.\n- **Invitaciones y enlaces de acceso**: cada empresa expone sus invitaciones pendientes y los equipos enlazados, incluidos los accesos ya revocados.\n- **Resumen general**: nuevo indicador de empleados dados de alta en los últimos 30 días y conteo total de personal operativo.\n- **Ficha de usuario**: al abrir una cuenta se ve a qué empresas pertenece como personal.\n- **Consola de licencias**: los arriendos (leases) activos de cada empresa son visibles desde el panel.\n\nTodo el acceso al personal pasa por funciones seguras del servidor reservadas a administradores de la plataforma; ninguna tabla de empleados queda expuesta a las apps de cliente.",
   "rollout": 100,
   "artifacts": [
     {
       "platform": "windows",
       "name": "PALMYRA-POS-Setup.exe",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.24/PALMYRA-POS-Setup.exe",
-      "sha256": "bc049da04bb0a57c17841b6fd0ebd12ddc8141174b2727528132edf0e5507ded",
-      "bytes": 114591482
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.25/PALMYRA-POS-Setup.exe",
+      "sha256": "481603f8c90dbd4a08283e02cc3da2f16da3b1a259d6f3b47bca441b902f5a99",
+      "bytes": 114591837
     },
     {
       "platform": "android",
       "name": "PALMYRA-Android.apk",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.24/PALMYRA-Android.apk",
-      "sha256": "62ac443ce759a4f7ee8a338e161e906f89d5a6f0a4ecf1d339a7dc605f1a2c74",
-      "bytes": 2720931
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.25/PALMYRA-Android.apk",
+      "sha256": "8c65d5b0dd28266107458adedb2dc0942327c04932a35bda4db048e0e1cf59fd",
+      "bytes": 2725027
     }
   ],
   "keyId": "palmyra-stable-2026-11",
-  "signature": "3xIH-ZVhbkhRku59NNgy_Vni_3IToZo9N8GMD2ZLxujubnc0M1xqMCEkWMnQHne1f2Ev65FiVdfd4U41TAhGyg"
+  "signature": "2_n2_JitQitJu2SNAzzhh7EMO7bdkXQ-dtnaoSALiiNDZa1UUqCpe3AiOarG71yJLTXD_GxLpzP_BEqmEB_Ggw"
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   Building2,
@@ -22,12 +22,16 @@ import {
   loadAdminAudit,
   loadCompanyConsole,
   loadCompanyDetail,
+  loadPlatformCompanyEmployees,
+  loadPlatformCompanyStaffActivity,
   loadPlatformPlans,
   saveCompanyNote,
   setCompanyPlan,
   updateCompanyProfile,
   updateCompanySubscriptionDates,
   type PlatformAuditEntry,
+  type PlatformEmployee,
+  type PlatformStaffEvent,
   type PlatformCompany,
   type PlatformCompanyConsole,
   type PlatformCompanyDetail,
@@ -203,16 +207,37 @@ function CompanyListRow({
   );
 }
 
-type ConsoleTab = "resumen" | "plan" | "uso" | "configuracion" | "historial" | "notas";
+type ConsoleTab = "resumen" | "plan" | "uso" | "configuracion" | "historial" | "notas" | "equipo";
 
 const CONSOLE_TABS: Array<[ConsoleTab, string]> = [
   ["resumen", "Resumen"],
   ["plan", "Plan y suscripción"],
   ["uso", "Uso"],
   ["configuracion", "Configuración"],
+  ["equipo", "Equipo"],
   ["historial", "Historial"],
   ["notas", "Notas internas"],
 ];
+
+function invitationStatusLabel(status?: string | null) {
+  const map: Record<string, string> = { pending: "Pendiente", accepted: "Aceptada", revoked: "Revocada", expired: "Caducada" };
+  return map[String(status || "").toLowerCase()] || statusLabel(status);
+}
+
+function invitationStatusTone(status?: string | null) {
+  const normalized = String(status || "").toLowerCase();
+  if (normalized === "accepted") return "admin-status--green";
+  if (normalized === "pending") return "admin-status--amber";
+  return "admin-status--red";
+}
+
+function leaseStatusLabel(lease: { active?: boolean | null; revoked_at?: string | null; expires_at?: string | null }) {
+  if (lease.revoked_at) return "Revocada";
+  if (lease.active === false) return "Revocada";
+  const days = daysUntil(lease.expires_at);
+  if (days != null && days < 0) return "Vencida";
+  return "Vigente";
+}
 
 function CompanyConsoleModal({
   company,
@@ -236,6 +261,13 @@ function CompanyConsoleModal({
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [tab, setTab] = useState<ConsoleTab>("resumen");
+  const [employees, setEmployees] = useState<PlatformEmployee[] | null>(null);
+  const [employeesTotal, setEmployeesTotal] = useState<number | null>(null);
+  const [employeesError, setEmployeesError] = useState("");
+  const [staffEvents, setStaffEvents] = useState<PlatformStaffEvent[] | null>(null);
+  const [staffError, setStaffError] = useState("");
+  const [staffLoading, setStaffLoading] = useState(false);
+  const staffLoadedFor = useRef("");
 
   const [name, setName] = useState(company.name);
   const [slug, setSlug] = useState(company.slug || "");
@@ -302,6 +334,33 @@ function CompanyConsoleModal({
     void reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [company.id]);
+
+  useEffect(() => {
+    if (tab !== "equipo" || staffLoadedFor.current === company.id) return;
+    staffLoadedFor.current = company.id;
+    setEmployeesError("");
+    setStaffError("");
+    setStaffLoading(true);
+    setEmployees(null);
+    setStaffEvents(null);
+    void Promise.allSettled([
+      loadPlatformCompanyEmployees(company.id),
+      loadPlatformCompanyStaffActivity(company.id, 40),
+    ]).then(([employeesResult, eventsResult]) => {
+      if (employeesResult.status === "fulfilled") {
+        setEmployees(employeesResult.value.employees);
+        setEmployeesTotal(employeesResult.value.total);
+      } else {
+        setEmployeesError(adminErrorMessage(employeesResult.reason));
+      }
+      if (eventsResult.status === "fulfilled") {
+        setStaffEvents(eventsResult.value.events);
+      } else {
+        setStaffError(adminErrorMessage(eventsResult.reason));
+      }
+      setStaffLoading(false);
+    });
+  }, [tab, company.id]);
 
   const afterChange = async () => {
     await reload();
@@ -427,7 +486,7 @@ function CompanyConsoleModal({
   return (
     <Modal
       title={consoleData?.company.name || company.name}
-      description="Cuenta, plan, fechas, uso, configuración, historial y notas de esta empresa en un solo lugar."
+      description="Cuenta, plan, fechas, uso, equipo, configuración, historial y notas de esta empresa en un solo lugar."
       onClose={onClose}
       wide
     >
@@ -492,6 +551,33 @@ function CompanyConsoleModal({
               </section>
 
               <section className="admin-console-section">
+                <div><p className="admin-kicker"><Users size={12} /> PERSONAL</p><h3>Empleados y accesos</h3></div>
+                <dl className="admin-kv admin-kv--boxed">
+                  <div>
+                    <dt>Empleados</dt>
+                    <dd>
+                      {consoleData.counts.employees}{" "}
+                      {consoleData.counts.employees_total != null
+                        ? `de ${consoleData.counts.employees_total}`
+                        : ""}
+                      {plan?.limits?.employees != null && Number(plan.limits.employees) > 0
+                        ? ` · límite del plan: ${Number(plan.limits.employees)}`
+                        : ""}
+                    </dd>
+                  </div>
+                  {consoleData.counts.employees_total != null && Number(plan?.limits?.employees) > 0 && consoleData.counts.employees_total >= Number(plan?.limits?.employees) ? (
+                    <div>
+                      <dt>Límite alcanzado</dt>
+                      <dd className="admin-overdue">La empresa alcanzó el límite de empleados de su plan</dd>
+                    </div>
+                  ) : null}
+                  {consoleData.counts.employees_new_30d != null ? <div><dt>Altas 30 días</dt><dd>{consoleData.counts.employees_new_30d}</dd></div> : null}
+                  {consoleData.counts.invitations_pending != null ? <div><dt>Invitaciones pendientes</dt><dd>{consoleData.counts.invitations_pending}</dd></div> : null}
+                  {consoleData.counts.device_links_active != null ? <div><dt>Enlaces vivos</dt><dd>{consoleData.counts.device_links_active}</dd></div> : null}
+                </dl>
+              </section>
+
+              <section className="admin-console-section">
                 <div><p className="admin-kicker"><Users size={12} /> EQUIPO</p><h3>Propietario y miembros</h3></div>
                 {consoleData.owner ? (
                   <div className="admin-owner-card">
@@ -511,6 +597,10 @@ function CompanyConsoleModal({
                         <span>{member.email || "Sin correo"}</span>
                       </div>
                       <div><span>{member.roles || (member.is_owner ? "Propietario" : "Sin rol")}</span></div>
+                      <div className="admin-member-row__meta">
+                        <span>Alta: {member.joined_at ? formatDate(member.joined_at) : "—"}</span>
+                        <span>Último acceso: {member.last_sign_in_at ? formatDate(member.last_sign_in_at) : "—"}</span>
+                      </div>
                       <div><StatusBadge status={member.status} /></div>
                     </div>
                   ))}
@@ -727,6 +817,174 @@ function CompanyConsoleModal({
                   <div><dt>Propietario</dt><dd>{consoleData.owner?.email || "—"}</dd></div>
                   <div><dt>Moneda</dt><dd>{consoleData.company.currency || "CUP"}</dd></div>
                 </dl>
+              </section>
+            </>
+          ) : null}
+
+          {tab === "equipo" ? (
+            <>
+              <section className="admin-console-section">
+                <div><p className="admin-kicker"><Users size={12} /> MIEMBROS (CUENTAS)</p><h3>Cuentas con acceso a la empresa</h3></div>
+                {consoleData.members.length === 0 ? <p className="admin-muted">Sin miembros registrados.</p> : consoleData.members.map((member) => (
+                  <div key={member.user_id} className="admin-member-row">
+                    <div>
+                      <strong>{member.full_name || member.email || "Usuario"}</strong>
+                      <span>{member.email || "Sin correo"}</span>
+                    </div>
+                    <div><span>{member.roles || (member.is_owner ? "Propietario" : "Sin rol")}</span></div>
+                    <div className="admin-member-row__meta">
+                      <span>Alta: {member.joined_at ? formatDate(member.joined_at) : "—"}</span>
+                      <span>Último acceso: {member.last_sign_in_at ? formatDate(member.last_sign_in_at) : "—"}</span>
+                    </div>
+                    <div><StatusBadge status={member.status} /></div>
+                  </div>
+                ))}
+              </section>
+
+              <section className="admin-console-section">
+                <div><p className="admin-kicker"><Users size={12} /> EMPLEADOS OPERATIVOS</p><h3>Personal del POS</h3></div>
+                {staffLoading && employees == null ? <LoadingBlock label="Cargando empleados…" /> : null}
+                {employeesError ? <div className="admin-alert admin-alert--error" role="alert">{employeesError}</div> : null}
+                {!employeesError && employees != null ? (
+                  <>
+                    {employeesTotal != null && employeesTotal > employees.length ? (
+                      <p className="admin-form-hint">Mostrando {employees.length} de {employeesTotal} empleados.</p>
+                    ) : null}
+                    {employees.length === 0 ? (
+                      <p className="admin-muted">Sin empleados operativos registrados.</p>
+                    ) : employees.map((employee) => (
+                      <div key={employee.id} className="admin-member-row">
+                        <div>
+                          <strong>{employee.full_name || "—"}</strong>
+                          <span>{employee.employee_code || "Sin código"}</span>
+                        </div>
+                        <div>
+                          <span>{employee.role_name || "Sin rol"}</span>
+                          <span>{(employee.warehouse_names || []).join(", ") || "—"}</span>
+                        </div>
+                        <div className="admin-member-row__meta">
+                          <span>{employee.has_account ? (employee.login_email || "con cuenta") : "Solo POS local"}</span>
+                          <span>Contraseña POS: {employee.has_pos_password ? "Configurada" : "Sin contraseña POS"}</span>
+                          <span>Alta: {employee.created_at ? formatDate(employee.created_at) : "—"}</span>
+                        </div>
+                        <div>
+                          <span className={`admin-status ${employee.active ? "admin-status--green" : "admin-status--slate"}`}>
+                            <span />{employee.active ? "Activo" : "Inactivo"}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </>
+                ) : null}
+              </section>
+
+              <section className="admin-console-section">
+                <div><p className="admin-kicker"><Users size={12} /> INVITACIONES</p><h3>Invitaciones enviadas</h3></div>
+                {!(consoleData.invitations || []).length ? (
+                  <EmptyPanel title="Sin invitaciones" description="Cuando se invite a alguien a esta empresa aparecerá aquí con su estado y caducidad." />
+                ) : (consoleData.invitations || []).map((invitation) => {
+                  const days = daysUntil(invitation.expires_at);
+                  return (
+                    <div key={invitation.id} className="admin-member-row">
+                      <div>
+                        <strong>{invitation.email || "—"}</strong>
+                        <span>{invitation.role_name || "Sin rol"}</span>
+                      </div>
+                      <div className="admin-member-row__meta">
+                        <span>Enviada: {formatDate(invitation.created_at)}</span>
+                        <span>Caduca: {invitation.expires_at ? (days != null && days >= 0 ? `en ${days} día(s)` : formatDay(invitation.expires_at)) : "—"}</span>
+                        {invitation.accepted_at ? <span>Aceptada: {formatDate(invitation.accepted_at)}{invitation.accepted_email ? ` · ${invitation.accepted_email}` : ""}</span> : null}
+                      </div>
+                      <div>
+                        <span className={`admin-status ${invitationStatusTone(invitation.status)}`}><span />{invitationStatusLabel(invitation.status)}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+
+              <section className="admin-console-section">
+                <div><p className="admin-kicker"><Users size={12} /> ENLACES DE ACCESO</p><h3>Enlaces para entrar al POS</h3></div>
+                {!(consoleData.device_links || []).length ? (
+                  <EmptyPanel title="Sin enlaces de acceso" description="Los enlaces que se generen para los empleados aparecerán aquí." />
+                ) : (consoleData.device_links || []).map((link) => (
+                  <div key={link.id} className="admin-member-row">
+                    <div>
+                      <strong>{link.employee_name || "—"}</strong>
+                      <span>Generado: {formatDate(link.created_at)}</span>
+                    </div>
+                    <div className="admin-member-row__meta">
+                      <span>Caduca: {link.expires_at ? formatDay(link.expires_at) : "Sin caducidad"}</span>
+                      {link.used_at ? <span>Usado el {formatDate(link.used_at)}</span> : null}
+                      {link.used_by_device ? <span>Equipo: {link.used_by_device}</span> : null}
+                    </div>
+                    <div>
+                      <span className={`admin-status ${link.active ? "admin-status--green" : "admin-status--red"}`}>
+                        <span />{link.active ? "Vivo" : link.used_at ? "Usado" : "Caducado"}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </section>
+
+              <section className="admin-console-section">
+                <div><p className="admin-kicker"><Users size={12} /> DISPOSITIVOS</p><h3>Equipos conectados</h3></div>
+                {!(consoleData.devices_detail || []).length ? (
+                  <EmptyPanel title="Sin dispositivos" description="Los equipos que se conecten a esta empresa aparecerán aquí con su última actividad." />
+                ) : (consoleData.devices_detail || []).map((device) => (
+                  <div key={device.id} className="admin-member-row">
+                    <div>
+                      <strong>{device.name || "—"}</strong>
+                      <span>{device.user_email || "Sin usuario"}</span>
+                    </div>
+                    <div className="admin-member-row__meta">
+                      <span>Última actividad: {device.last_seen_at ? formatDate(device.last_seen_at) : "—"}</span>
+                      {device.revocation_reason ? <span>Motivo: {device.revocation_reason}</span> : null}
+                    </div>
+                    <div>
+                      <span className={`admin-status ${device.active ? "admin-status--green" : "admin-status--red"}`}>
+                        <span />{device.active ? "Activo" : "Revocado"}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </section>
+
+              <section className="admin-console-section">
+                <div><p className="admin-kicker"><Users size={12} /> LICENCIAS</p><h3>Lease por equipo</h3></div>
+                {!(consoleData.leases || []).length ? (
+                  <EmptyPanel title="Sin licencias emitidas" description="Cuando se emita un lease por equipo aparecerá aquí con su plan y vigencia." />
+                ) : (consoleData.leases || []).map((lease, index) => (
+                  <div key={`${lease.device_id}-${lease.issued_at}-${index}`} className="admin-member-row">
+                    <div>
+                      <strong>{lease.device_id || "—"}</strong>
+                      <span>{lease.plan_code || "Sin plan"} · {lease.billing_months || 1} mes(es)</span>
+                    </div>
+                    <div className="admin-member-row__meta">
+                      <span>Emitida: {formatDate(lease.issued_at)}</span>
+                      <span>Vence: {lease.expires_at ? formatDay(lease.expires_at) : "—"}</span>
+                      {lease.revoked_reason ? <span>Motivo: {lease.revoked_reason}</span> : null}
+                    </div>
+                    <div>
+                      <span className={`admin-status ${leaseStatusLabel(lease) === "Vigente" ? "admin-status--green" : leaseStatusLabel(lease) === "Vencida" ? "admin-status--amber" : "admin-status--red"}`}>
+                        <span />{leaseStatusLabel(lease)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </section>
+
+              <section className="admin-console-section">
+                <div><p className="admin-kicker"><History size={12} /> ACTIVIDAD DE PERSONAL</p><h3>Movimientos recientes del equipo</h3></div>
+                {staffLoading && staffEvents == null ? <LoadingBlock label="Cargando actividad…" /> : null}
+                {staffError ? <div className="admin-alert admin-alert--error" role="alert">{staffError}</div> : null}
+                {!staffError && staffEvents != null ? (
+                  staffEvents.length === 0 ? <p className="admin-muted">Sin actividad de personal registrada.</p> : staffEvents.map((event, index) => (
+                    <p key={`${event.at}-${index}`} className="admin-inline-note">
+                      {event.label || "Evento"} · {formatDate(event.at)}{event.detail ? ` · ${event.detail}` : ""}
+                    </p>
+                  ))
+                ) : null}
               </section>
             </>
           ) : null}
