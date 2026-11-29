@@ -4,9 +4,10 @@ import { useShallow } from 'zustand/react/shallow';
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState, useRef, lazy, Suspense, type ComponentType, type ReactNode } from "react";
+import { useEffect, useState, useRef, Suspense, type ReactNode } from "react";
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { canAccessSettingsSection, NOTIFICATIONS_PATH } from './utils/settingsAccess';
+import { hasUserPermission } from './utils/permissions';
 import Layout from "./components/Layout";
 import PublicUpdateBanner from "./components/PublicUpdateBanner";
 import { loadSaaSContext, signOutSaaSAccount } from "./services/saas";
@@ -29,49 +30,7 @@ import { LicenseBanner } from "./components/system/LicenseBanner";
 import AndroidBackupRuntime from "./components/system/AndroidBackupRuntime";
 import NotificationsPermissionPrompt from "./components/NotificationsPermissionPrompt";
 import { refreshStoreFromLocalDb } from "./services/localDb/bootHydration";
-
-// Recuperación de chunks perezosos: una PWA con caché vieja puede pedir un
-// archivo JS que ya no existe en el servidor. Sin esto, la navegación queda en
-// una pantalla vacía. Se reintenta el import una vez y, si vuelve a fallar, se
-// recarga una sola vez (protegido por sessionStorage) para reconciliar shell y
-// chunks. Nunca se recarga sin conexión: ahí el módulo no puede descargarse.
-const LAZY_RETRY_RELOAD_KEY = "palmyra-lazy-retry-reload";
-
-function guardedChunkReload() {
-  if (typeof window === "undefined") return false;
-  if (typeof navigator !== "undefined" && !navigator.onLine) return false;
-  try {
-    const last = Number(window.sessionStorage.getItem(LAZY_RETRY_RELOAD_KEY) || "0");
-    if (last && Date.now() - last < 60000) return false;
-    window.sessionStorage.setItem(LAZY_RETRY_RELOAD_KEY, String(Date.now()));
-  } catch {
-    return false;
-  }
-  window.location.reload();
-  return true;
-}
-
-function lazyWithRetry<T extends ComponentType<any>>(factory: () => Promise<{ default: T }>) {
-  return lazy(async () => {
-    try {
-      return await factory();
-    } catch (firstError) {
-      console.warn("[PALMYRA] Sección no cargada; reintentando una vez…", firstError);
-    }
-    await new Promise((resolve) => window.setTimeout(resolve, 300));
-    try {
-      return await factory();
-    } catch (retryError) {
-      console.error("[PALMYRA] La sección sigue sin cargar tras reintentar.", retryError);
-      if (guardedChunkReload()) {
-        // Se está recargando: mantener el fallback de Suspense mientras el
-        // navegador descarta esta página.
-        await new Promise((resolve) => window.setTimeout(resolve, 1500));
-      }
-      throw retryError;
-    }
-  });
-}
+import { lazyWithRetry } from "./lib/lazyChunk";
 
 // Code-splitting de rutas para acelerar inicio en tablets y reducir consumo de memoria
 const Dashboard = lazyWithRetry(() => import("./pages/Dashboard"));
@@ -188,7 +147,7 @@ export default function App() {
   const { currentUser, isInitialized, restoreTransactionsFromBackup, currentBranchId } = useStore(useShallow((state) => ({ currentUser: state.currentUser, isInitialized: state.isInitialized, restoreTransactionsFromBackup: state.restoreTransactionsFromBackup, currentBranchId: state.currentBranchId })));
   const [authBootstrapping, setAuthBootstrapping] = useState(true);
   const [accessState, setAccessState] = useState<"loading" | "signed_out" | "needs_onboarding" | "ready" | "blocked" | "recovering">("loading");
-  const can = (permission: string) => currentUser?.role === "admin" || currentUser?.permissions?.includes(permission) === true;
+  const can = (permission: string) => hasUserPermission(currentUser, permission);
   const pendingOnboarding = typeof sessionStorage !== "undefined" && sessionStorage.getItem("palmyra_pending_onboarding") === "1";
   // El enlace de recuperación abre una sesión temporal. Sin esta excepción,
   // la ruta /auth redirigía al sistema antes de mostrar el formulario de
@@ -223,12 +182,17 @@ export default function App() {
       setAccessError("");
     try {
     let lastError: unknown = null;
+    // Una sola petición en vuelo: si el primer intento agota el plazo, el
+    // reintento espera la MISMA respuesta en lugar de disparar otra consulta
+    // contra un servidor que ya está tardando.
+    let contextRequest: Promise<Awaited<ReturnType<typeof loadSaaSContext>>> | null = null;
 
     for (let attempt = 0; attempt < 4; attempt += 1) {
       try {
+        if (!contextRequest) contextRequest = loadSaaSContext(attempt > 0);
         const ctx = await Promise.race([
-          loadSaaSContext(attempt > 0),
-          new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("Tiempo de espera agotado verificando la conexión. Se intentará abrir la sesión local.")), 5000))
+          contextRequest,
+          new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("Tiempo de espera agotado verificando la conexión. Se intentará abrir la sesión local.")), attempt === 0 ? 9000 : 5000))
         ]);
 
         if (!ctx) {
@@ -507,8 +471,12 @@ export default function App() {
     if (getDevicePerformanceTier() === "ultra") return;
 
     return scheduleIdleTask(() => {
-      void import("./pages/POS");
-      void import("./pages/Dashboard");
+      // Un fallo al precalentar no puede quedarse sin capturar: main.tsx lo
+      // leería como "chunk roto" y recargaría la app entera desde el idle.
+      // Al usuario no se le avisa: si luego abre la ruta, lazyWithRetry la
+      // reintenta y ahí sí muestra el estado de recarga.
+      void import("./pages/POS").catch(() => {});
+      void import("./pages/Dashboard").catch(() => {});
     }, 700, 1600);
   }, [currentUser?.id, accessState]);
 

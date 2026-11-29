@@ -17,6 +17,7 @@ import { stableLegacySaleUuid } from '../../services/supabaseSync/rpc';
 import { setCanonicalInventoryQuantity } from '../utils/inventoryTransforms';
 import { generateId, generateReadableId } from '../../lib/utils';
 import { normalizeSemanticText } from '../../utils/textUtils';
+import { hasUserPermission } from '../../utils/permissions';
 import { getActiveTenant } from '../../services/tenant';
 import { pushWarrantyToSupabase, callCancelSessionRPC } from '../../services/supabaseSync';
 import { refreshInventoryBranchesFromSupabase } from '../utils/refreshBranchInventory';
@@ -490,9 +491,18 @@ export function createPosActions(set: StoreSet, get: StoreGet): any {
   cancelSession: async (sessionId: string, reason = 'Cancelación de turno') => {
     const state = get();
     const session = state.cashSessions.find(s => s.id === sessionId);
-    if (!session || cancellingSessions.has(sessionId)) return false;
+    // Cada `return false` debe dejar una razón visible: Reportes solo consulta el
+    // resultado, así que un silencio aquí era un botón que no hacía nada.
+    if (!session) {
+      state.addNotification('El turno ya no está en la lista. Actualiza Reportes para ver su estado real.', 'warning');
+      return false;
+    }
+    if (cancellingSessions.has(sessionId)) {
+      state.addNotification('Este turno ya se está anulando. Espera a que termine la operación en curso.', 'info');
+      return false;
+    }
     if (!canVoidSales(state.currentUser, session.branchId) ||
-        (state.currentUser?.role !== 'admin' && !state.currentUser?.permissions?.includes('cash.close'))) {
+        !hasUserPermission(state.currentUser, 'cash.close')) {
       state.addNotification('Se requieren permisos de anulación de ventas y cierre de caja.', 'warning');
       return false;
     }

@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import Notifications from './Notifications';
 import OperationsSurface from '../components/OperationsSurface';
 import { canManageSettings, resolveSettingsSection, type SettingsSection } from '../utils/settingsAccess';
+import { hasUserPermission } from '../utils/permissions';
 import { Settings as SettingsIcon, Save, DollarSign, Building2, LayoutGrid, Store, AlertTriangle, RefreshCw, Usb, Bluetooth, Printer, CheckCircle2, AlertCircle, X, Database, Type, Palette, Bell, MonitorCog } from "lucide-react";
 import { useStore } from "../store/useStore";
 import { SettingsWarehousesSection } from "../components/settings/SettingsWarehousesSection";
@@ -375,7 +376,7 @@ function SettingsAdminContent({ activeTab }: { activeTab: SettingsSection }) {
         </div>
       </header>
 
-      {activeTab === 'company' && (currentUser?.role === 'admin' || currentUser?.permissions?.includes('employees.manage')) && <div className="bg-secondary border border-base rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      {activeTab === 'company' && hasUserPermission(currentUser, 'employees.manage') && <div className="bg-secondary border border-base rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div className="min-w-0">
           <p className="kicker font-bold uppercase tracking-[0.16em] text-violet-600 dark:text-violet-300">Gestión de trabajadores</p>
           <h3 className="mt-1 text-base font-bold text-primary">Todo el equipo se administra desde una sola vista</h3>

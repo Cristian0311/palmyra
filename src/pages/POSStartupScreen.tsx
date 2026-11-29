@@ -3,6 +3,7 @@ import { cn, generateId } from "../lib/utils";
 import { formatMoney } from "../modules/pos/utils/paymentMath";
 import POSOpenSessionsModal from "./POSOpenSessionsModal";
 import EmployeeAvatar from "../components/team/EmployeeAvatar";
+import { employeeMenuHref } from "../utils/navAccess";
 
  type StartupProps = Record<string, any>;
 
@@ -172,13 +173,24 @@ export default function POSStartupScreen(props: StartupProps) {
                         Volver al Menú Principal
                       </button>
                     ) : (
-                      <button 
-                        type="button"
-                        onClick={() => logout()}
-                        className="w-full min-h-[44px] py-2 bg-slate-100 text-slate-600 rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-slate-200 transition-all active:scale-95"
-                      >
-                        Cerrar Sesión del Empleado
-                      </button>
+                      <>
+                        {/* El empleado no puede quedar encerrado en la apertura de caja:
+                            este enlace abre la primera sección que su rol permite. */}
+                        <button
+                          type="button"
+                          onClick={() => navigate(employeeMenuHref(currentUser))}
+                          className="w-full min-h-[44px] py-2 bg-slate-100 text-slate-600 rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-slate-200 transition-all active:scale-95"
+                        >
+                          Ver mis secciones
+                        </button>
+                        <button 
+                          type="button"
+                          onClick={() => logout()}
+                          className="w-full min-h-[44px] py-2 bg-slate-100 text-slate-600 rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-slate-200 transition-all active:scale-95"
+                        >
+                          Cerrar Sesión del Empleado
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -537,13 +549,23 @@ export default function POSStartupScreen(props: StartupProps) {
                               Volver al Menú
                             </button>
                           ) : (
-                            <button 
-                              type="button"
-                              onClick={() => logout()}
-                              className="w-full min-h-[44px] py-2.5 bg-slate-100 text-slate-600 rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-slate-200 transition-all active:scale-95"
-                            >
-                              Cerrar Sesión
-                            </button>
+                            <>
+                              {/* Sin esta salida el empleado queda atrapado en el formulario de apertura. */}
+                              <button
+                                type="button"
+                                onClick={() => navigate(employeeMenuHref(currentUser))}
+                                className="w-full min-h-[44px] py-2.5 bg-slate-100 text-slate-600 rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-slate-200 transition-all active:scale-95"
+                              >
+                                Ver mis secciones
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => logout()}
+                                className="w-full min-h-[44px] py-2.5 bg-slate-100 text-slate-600 rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-slate-200 transition-all active:scale-95"
+                              >
+                                Cerrar Sesión
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
@@ -561,13 +583,22 @@ export default function POSStartupScreen(props: StartupProps) {
                             Volver al Menú
                           </button>
                         ) : (
-                          <button 
-                            type="button"
-                            onClick={() => logout()}
-                            className="w-full min-h-[44px] py-3 bg-slate-100 text-slate-600 rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-slate-200 transition-all active:scale-95"
-                          >
-                            Cerrar Sesión
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => navigate(employeeMenuHref(currentUser))}
+                              className="w-full min-h-[44px] py-3 bg-slate-100 text-slate-600 rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-slate-200 transition-all active:scale-95"
+                            >
+                              Ver mis secciones
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => logout()}
+                              className="w-full min-h-[44px] py-3 bg-slate-100 text-slate-600 rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-slate-200 transition-all active:scale-95"
+                            >
+                              Cerrar Sesión
+                            </button>
+                          </>
                         )}
                       </div>
                     )}

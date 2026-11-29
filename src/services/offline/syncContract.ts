@@ -301,7 +301,6 @@ export const QUEUE_TYPE_LABELS: Record<OfflineActionType, string> = {
   currency_rate: 'Tasa de cambio',
   store_config: 'Configuración de la empresa',
   receipt_config: 'Configuración del ticket',
-  catalog_config: 'Configuración del catálogo',
   device_access_revoke: 'Revocar enlace de acceso'
 };
 

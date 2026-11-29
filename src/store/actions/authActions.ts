@@ -353,7 +353,7 @@ export function createAuthActions(set: StoreSet, get: StoreGet): any {
       email: `${String(name || 'user').toLowerCase().replace(/\s/g, '')}_${Math.floor(1000 + Math.random() * 9000)}@system.local`,
       password,
       role: 'employee',
-      permissions: ['pos_access'],
+      permissions: ['pos.access'],
       isActive: true,
       baseSalary: 0
     };

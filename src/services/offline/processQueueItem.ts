@@ -1,4 +1,5 @@
 import { getSupabase } from '../../lib/supabase';
+import { hasUserPermission } from '../../utils/permissions';
 import { useStore } from '../../store/useStore';
 import type { OfflineQueueItem } from '../offlineQueue';
 import type { Transaction, CashRegisterSession, Customer, ReturnItem, InventoryLevel } from '../../types';
@@ -91,8 +92,7 @@ function can(permission: string): boolean {
       | null
       | undefined;
     if (!user) return false;
-    if (user.role === 'admin') return true;
-    return Array.isArray(user.permissions) && user.permissions.includes(permission);
+    return hasUserPermission(user, permission);
   } catch {
     return false;
   }
@@ -1560,8 +1560,7 @@ async function replayQueueItem(supabase: any, item: OfflineQueueItem): Promise<b
       return true;
     }
     case 'receipt_config':
-    case 'store_config':
-    case 'catalog_config': {
+    case 'store_config': {
       // La tabla legacy public.settings ya no existe en el esquema actual.
       // Persistimos estos ajustes dentro del registro tenant-scoped de company_settings
       // para que la sincronización offline nunca quede reintentando contra una tabla inexistente.
@@ -1570,7 +1569,7 @@ async function replayQueueItem(supabase: any, item: OfflineQueueItem): Promise<b
       // el pull lee `settings.storeConfig`. Con la clave snake_case el replay
       // offline guardaba la preferencia en un documento que nadie leía y el
       // cambio desaparecía al reconectar.
-      const key = type === 'receipt_config' ? 'receiptConfig' : type === 'catalog_config' ? 'catalogConfig' : 'storeConfig';
+      const key = type === 'receipt_config' ? 'receiptConfig' : 'storeConfig';
       const { data: current, error: readError } = await supabase
         .from('company_settings')
         .select('settings')

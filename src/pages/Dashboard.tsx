@@ -40,6 +40,7 @@ import { getBusinessSummaryAI } from "../services/gemini";
 import { loadSaaSContext } from "../services/saas";
 import { getLocalDateYMD } from "../hooks/useReportsAnalytics";
 import PlanFeatureGate from "../components/PlanFeatureGate";
+import { hasUserPermission } from "../utils/permissions";
 import { PalmyraWordmark } from "../components/PalmyraWordmark";
 import type { Transaction, CartItem, Payment } from "../types";
 
@@ -293,9 +294,7 @@ export default function Dashboard() {
   const secondaryCurrencies = useMemo(() => currencies.filter(c => !c.isBase), [currencies]);
 
   const quickActions = useMemo(() => {
-    const isAdmin = currentUser?.role === 'admin';
-    const permissions = currentUser?.permissions || [];
-    const can = (permission?: string) => !permission || isAdmin || permissions.includes(permission);
+    const can = (permission?: string) => !permission || hasUserPermission(currentUser, permission);
     return [
       { label: 'Nueva venta', href: '/pos', icon: ShoppingCart, color: 'bg-blue-500', permission: 'pos.access' },
       { label: 'Inventario', href: '/inventory', icon: Package, color: 'bg-orange-500', permission: 'inventory.manage' },

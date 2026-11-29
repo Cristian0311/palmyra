@@ -1,10 +1,11 @@
 import type { BankCard, BankTransaction, InventoryLevel, ReturnItem, Transaction, User } from '../../types';
+import { hasUserPermission } from '../../utils/permissions';
 
 export function canVoidSales(user: User | null | undefined, branchId: string): boolean {
   if (!user || user.isActive === false) return false;
   if (user.role === 'admin') return true;
   const branches = user.allowedWarehouseIds || user.allowedBranches || [user.warehouseId || user.branchId];
-  return !!user.permissions?.includes('sales.refund') && branches.includes(branchId);
+  return hasUserPermission(user, 'sales.refund') && branches.includes(branchId);
 }
 
 export function getRemainingVoidItems(transaction: Transaction, returns: ReturnItem[] = []) {

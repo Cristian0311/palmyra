@@ -182,6 +182,14 @@ useEffect(() => {
       }, (error) => {
         // Handle scan errors silently
       });
+    }).catch((error) => {
+      // El fallo tiene que morir aquí: si se escapa, main.tsx lo lee como
+      // "módulo dinámico no cargado" y recarga el POS con la venta a medias.
+      console.error("No se pudo cargar el escáner de cámara:", error);
+      if (cancelled) return;
+      setShowCameraScanner(false);
+      setPosError("No se pudo cargar el escáner de cámara. Escribe el código del producto.");
+      setTimeout(() => setPosError(""), 4000);
     });
   }
 
@@ -217,7 +225,10 @@ const handleProductClick = useCallback((product: Product) => {
     serialNumber: autoSN
   });
   setShowConfigModal(true);
-}, []);
+// Sin estas dependencias el cierre se queda con el inventario y el almacén del
+// primer render: la variante con stock nunca se elige sola y el modal abre con
+// una talla/color agotado.
+}, [inventory, currentBranchId, currentSessionBranchId]);
 
 const handleCatalogOutOfStock = useCallback(() => {
   setPosError("Sin existencias en esta sucursal.");

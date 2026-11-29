@@ -282,18 +282,31 @@ export default function CheckoutModal({
                           const transferAmt = isCup ? Math.round(activeLine?.amount || 0) : (activeLine?.amount || 0);
 
                           const handleCopyText = (text: string, label: string) => {
-                            navigator.clipboard?.writeText(text);
-                            onCopyFeedback?.(`${label} copiado`);
-                            setTimeout(() => onCopyFeedback?.(""), 2000);
+                            // writeText rechaza si la página perdió el foco o el
+                            // permiso: sin capturarlo el aviso diría "copiado"
+                            // sobre un portapapeles vacío.
+                            const report = (ok: boolean) => {
+                              onCopyFeedback?.(ok ? `${label} copiado` : `No se pudo copiar ${label}. Cópialo a mano.`);
+                              setTimeout(() => onCopyFeedback?.(""), ok ? 2000 : 3500);
+                            };
+                            const copied = navigator.clipboard?.writeText(text);
+                            if (copied) copied.then(() => report(true)).catch(() => report(false));
+                            else report(false);
                           };
 
                           const handleCopyAllTransferData = () => {
                             const bankDisplay = card.bank || card.bankName || 'Banco';
                             const holderDisplay = card.name || card.cardHolder || 'Titular';
                             const textToCopy = `Banco: ${bankDisplay}\nTitular: ${holderDisplay}\nTarjeta: ${cleanDigits || cleanAccount}\n${card.phone ? `Confirmar SMS al: ${card.phone}\n` : ''}Monto Exacto: ${transferAmt} ${activeLine?.code || 'CUP'}`;
-                            navigator.clipboard?.writeText(textToCopy);
-                            setCopiedTransferInfo(true);
-                            setTimeout(() => setCopiedTransferInfo(false), 2500);
+                            const copied = navigator.clipboard?.writeText(textToCopy);
+                            const report = (ok: boolean) => {
+                              setCopiedTransferInfo(ok);
+                              if (ok) setTimeout(() => setCopiedTransferInfo(false), 2500);
+                              onCopyFeedback?.(ok ? 'Datos de transferencia copiados' : 'No se pudo copiar la transferencia. Cópialos a mano.');
+                              setTimeout(() => onCopyFeedback?.(""), ok ? 2000 : 3500);
+                            };
+                            if (copied) copied.then(() => report(true)).catch(() => report(false));
+                            else report(false);
                           };
 
                           return (

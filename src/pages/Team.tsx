@@ -36,6 +36,7 @@ import {
   type TeamSnapshot
 } from "../services/team";
 import { cn, generateId } from "../lib/utils";
+import { hasUserPermission } from "../utils/permissions";
 import { describePosPasswordField } from "../lib/teamEmployeeForm";
 import {
   TEAM_ROSTER_CHIP_LIMIT,
@@ -212,11 +213,11 @@ export default function Team() {
               : !employee.active));
   }), [snapshot?.employees, employeeSearch, employeeRole, employeeStatus, activeShiftNames]);
 
-  const canManageRoles = currentUser?.permissions?.includes("roles.manage") || currentUser?.role === "admin";
+  const canManageRoles = hasUserPermission(currentUser, "roles.manage");
   const planCode = context?.subscription?.planCode || null;
   const canUseCustomRoles = canUsePlanFeature(planCode, "custom_roles");
   const customRolesPlanName = getPlanDisplayName(planCode ? (canUseCustomRoles ? planCode : "starter") : "starter");
-  const canManageEmployees = currentUser?.permissions?.includes("employees.manage") || currentUser?.role === "admin";
+  const canManageEmployees = hasUserPermission(currentUser, "employees.manage");
   // El rol «Empleado» lo crea el sistema, pero el administrador debe poder
   // ajustar su nombre, descripción y permisos. El rol admin y la propiedad de
   // la empresa siguen protegidos y nunca se abren en el editor.

@@ -7,6 +7,7 @@ release/
 # Salida local de electron-builder para pruebas (nunca se publica)
 release-build/
 release-next/
+release-*/
 .env
 .env.*
 !.env.example

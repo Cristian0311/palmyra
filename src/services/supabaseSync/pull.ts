@@ -384,7 +384,7 @@ async function loadCatalogSections(options: CatalogOptions = {}): Promise<Catalo
       baseSalary: 0,
       commissionRate: globalSalesPercentage,
       compensationType: globalCompensationMode,
-      permissions: ['pos_access','reports_access','inventory_access','admin_access','cash_audit'],
+      permissions: ['pos.access','reports.view','inventory.manage','settings.manage','cash.close'],
       isActive: true,
     }] : []),
     ...employeeRows.map((e:any) => mapUser(e, accessRows))

@@ -49,7 +49,9 @@ test("labels never leak the internal snake_case or English vocabulary", () => {
 test("the configuration actions the owner saw are named in Spanish", () => {
   assert.equal(describeOfflineQueueType("store_config"), "Configuración de la empresa");
   assert.equal(describeOfflineQueueType("receipt_config"), "Configuración del ticket");
-  assert.equal(describeOfflineQueueType("catalog_config"), "Configuración del catálogo");
+  // El catálogo público se canceló y su tipo salió de la unión; si un bundle viejo
+  // aún lo trae, cae en el respaldo legible en lugar de mostrar una etiqueta muerta.
+  assert.equal(describeOfflineQueueType("catalog_config"), "Catalog config");
   assert.equal(describeOfflineQueueType("currency_rate"), "Tasa de cambio");
   assert.equal(describeOfflineQueueType("device_access_revoke"), "Revocar enlace de acceso");
   assert.equal(describeOfflineQueueType("invitation_revoke"), "Revocar invitación");

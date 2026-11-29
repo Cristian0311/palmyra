@@ -33,7 +33,7 @@ const TABLES=[
   ['companies','Empresa'],['company_memberships','Membresía'],['warehouses','Almacenes'],['employees','Empleados'],
   ['employee_warehouse_access','Acceso a almacenes'],['categories','Categorías'],['products','Productos'],
   ['stock_balances','Stock'],['sales','Ventas'],['cash_sessions','Cajas/turnos'],['customers','Clientes'],
-  ['suppliers','Proveedores'],['bank_accounts','Cuentas bancarias'],['company_catalogs','Configuración'],
+  ['suppliers','Proveedores'],['bank_accounts','Cuentas bancarias'],
   ['subscriptions','Suscripción'],['plans','Planes']
 ] as const;
 
@@ -46,7 +46,7 @@ export async function testSupabaseTables():Promise<SupabaseDiagnosticReport>{
     for(const [table,label] of TABLES){
       try{
         let query:any=supabase.from(table).select('*',{count:'exact',head:false}).limit(5);
-        if(['warehouses','employees','employee_warehouse_access','categories','products','stock_balances','sales','cash_sessions','customers','suppliers','bank_accounts','company_catalogs','subscriptions'].includes(table))query=query.eq('company_id',tenant.companyId);
+        if(['warehouses','employees','employee_warehouse_access','categories','products','stock_balances','sales','cash_sessions','customers','suppliers','bank_accounts','subscriptions'].includes(table))query=query.eq('company_id',tenant.companyId);
         const {data,count,error}=await query;
         if(error)results.push({table,label,status:'error',message:error.message,count:0,canRead:false,canWrite:false});
         else results.push({table,label,status:'ok',message:'Lectura correcta.',count:count??data?.length??0,canRead:true,canWrite:false});

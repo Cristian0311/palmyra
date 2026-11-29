@@ -55,7 +55,7 @@ export function mapUser(e: any, locations: any[], _admin?: any): User {
       access.find((location: any) => location.warehouse_id === id)?.is_default
     ) || warehouseIds[0],
     allowedBranches: warehouseIds,
-    permissions: ['pos_access'],
+    permissions: ['pos.access'],
     isActive: e.active !== false,
   };
 }

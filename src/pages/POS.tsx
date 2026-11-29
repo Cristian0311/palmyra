@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState, useEffect, useRef, useMemo, useCallback } from "react";
+import React, { Suspense, useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Search, Wifi, WifiOff, RefreshCw, Plus, Minus, CreditCard, Receipt, Trash2, ShoppingCart, ShieldCheck, DollarSign, Banknote, QrCode, ArrowLeftRight, UserPlus, X, Lock, Unlock, Camera, AlertCircle, TrendingUp, Wallet, MessageSquare, Mail, HelpCircle, Calculator, ArrowRight, Package, User, RotateCcw, Printer, Bluetooth, Usb, Smartphone, Send, Copy, Check, CheckCircle, Share2, Store, ChevronDown, ChevronUp, Filter } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -31,18 +31,19 @@ import { buildDiscrepancyDetails, calculateExpectedCashBase, hasRealDifference, 
 import { aggregateTransferPayments, buildTransactionTicketId, finalizeCheckoutPayments } from '../modules/pos/utils/checkoutUtils';
 import { rememberOfflinePosCredential, verifyOfflinePosCredential, rememberOfflinePosResumeGrant, verifyOfflinePosResumeGrant } from "../services/offlinePosAuth";
 import { findSessionEmployeeUser } from "../services/employeeCompensation";
+import { lazyWithRetry } from "../lib/lazyChunk";
 import { getLocalDateYMD } from "../utils/dateUtils";
 import { buildSessionTurnLabelMap, getSessionTurnLabel } from "../modules/reports/utils/sessionTurnLabels";
 import { usePendingQuote, setPendingQuoteId } from "../modules/pos/hooks/usePendingQuote";
 import PendingQuoteBanner from "../components/pos/PendingQuoteBanner";
 import { describeCheckoutError } from "../store/actions/posActions";
-const POSStartupScreen = lazy(() => import("./POSStartupScreen"));
-const CheckoutModal = lazy(() => import("../components/pos/CheckoutModal"));
+const POSStartupScreen = lazyWithRetry(() => import("./POSStartupScreen"));
+const CheckoutModal = lazyWithRetry(() => import("../components/pos/CheckoutModal"));
 
-const POSReceiptModal = lazy(() => import("../components/POSReceiptModal"));
-const POSPrinterSetupModal = lazy(() => import("../components/POSPrinterSetupModal"));
-const POSCashManagementModal = lazy(() => import("./POSCashManagementModal"));
-const POSSalarySummaryModal = lazy(() => import("./POSSalarySummaryModal"));
+const POSReceiptModal = lazyWithRetry(() => import("../components/POSReceiptModal"));
+const POSPrinterSetupModal = lazyWithRetry(() => import("../components/POSPrinterSetupModal"));
+const POSCashManagementModal = lazyWithRetry(() => import("./POSCashManagementModal"));
+const POSSalarySummaryModal = lazyWithRetry(() => import("./POSSalarySummaryModal"));
 
 const EMPTY_TRANSACTIONS: Transaction[] = [];
 const EMPTY_CASH_SESSIONS: CashRegisterSession[] = [];

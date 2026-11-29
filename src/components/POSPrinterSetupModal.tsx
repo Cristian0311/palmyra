@@ -356,28 +356,36 @@ export default function POSPrinterSetupModal({
           <button
             type="button"
             onClick={async () => {
-              const printed = await printThermalReceipt({
-                lines: [
-                  "CENTER|BOLD|PALMYRA",
-                  "CENTER|TICKET DE PRUEBA",
-                  "---",
-                  `Fecha: ${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
-                  "Estado: Correcto",
-                  "---",
-                  "CENTER|Impresión Térmica OK"
-                ],
-                openDrawer: true,
-                width: printerWidth,
-                onSuccess: (method: ThermalPrintMethod) => {
-                  const label = method === 'bluetooth' ? 'Bluetooth' : method === 'native' ? 'impresión del sistema' : 'USB/Serie';
-                  onSuccess(`Prueba enviada por ${label}`);
-                  setTimeout(() => onSuccess(""), 2500);
-                }
-              });
-              if (!printed) {
-                onError(resolvePrinterRoute(capabilities, capabilities.nativePrinterBridge === true, currentPrinterSurface()).guidance[0]
-                  || 'No hay impresora conectada');
+              // printThermalReceipt no devuelve falso: cuando no imprime, lanza.
+              // Sin captura el botón de prueba se quedaba mudo (solo consola) y
+              // el bloque `if (!printed)` nunca se ejecutaba.
+              const reportFailure = (message: string) => {
+                onError(message);
                 setTimeout(() => onError(""), 4000);
+              };
+              try {
+                await printThermalReceipt({
+                  lines: [
+                    "CENTER|BOLD|PALMYRA",
+                    "CENTER|TICKET DE PRUEBA",
+                    "---",
+                    `Fecha: ${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+                    "Estado: Correcto",
+                    "---",
+                    "CENTER|Impresión Térmica OK"
+                  ],
+                  openDrawer: true,
+                  width: printerWidth,
+                  onSuccess: (method: ThermalPrintMethod) => {
+                    const label = method === 'bluetooth' ? 'Bluetooth' : method === 'native' ? 'impresión del sistema' : 'USB/Serie';
+                    onSuccess(`Prueba enviada por ${label}`);
+                    setTimeout(() => onSuccess(""), 2500);
+                  }
+                });
+              } catch (error: any) {
+                reportFailure(error?.message
+                  || resolvePrinterRoute(capabilities, capabilities.nativePrinterBridge === true, currentPrinterSurface()).guidance[0]
+                  || 'No hay impresora conectada');
               }
             }}
             className="flex-1 py-2.5 bg-slate-900 text-white rounded-xl text-xs font-bold hover:bg-slate-800 transition-all flex items-center justify-center gap-1.5 active:scale-95"

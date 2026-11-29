@@ -74,12 +74,15 @@ export async function fetchWithTimeout(
 ): Promise<Response> {
   const controller = new AbortController();
   let timedOut = false;
+  // `abort()` sin causa produce el mensaje «signal is aborted without reason»:
+  // el registro de diagnósticos no distingue una cancelación del usuario de un
+  // tiempo de espera agotado. Se aborta con el motivo explícito.
   const timer = setTimeout(() => {
     timedOut = true;
-    controller.abort();
+    controller.abort(new DOMException(`timeout after ${timeoutMs}ms`, 'TimeoutError'));
   }, Math.max(1, timeoutMs));
   const external = init.signal;
-  const forwardAbort = () => controller.abort();
+  const forwardAbort = () => controller.abort(external?.reason);
   if (external) {
     if (external.aborted) {
       clearTimeout(timer);

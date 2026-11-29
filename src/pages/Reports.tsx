@@ -1,6 +1,7 @@
 import { useReportsExport } from '../modules/reports/hooks/useReportsExport';
 import { useShallow } from 'zustand/react/shallow';
-import React, { lazy, Suspense, useCallback, useState, useMemo, useRef, useEffect } from "react";
+import React, { Suspense, useCallback, useState, useMemo, useRef, useEffect } from "react";
+import { lazyWithRetry } from '../lib/lazyChunk';
 import { 
   TrendingUp, DollarSign, Calendar, Calculator, Package, User, Users, Eye, EyeOff,
   X, ArrowDownRight, ArrowUpRight, ArrowLeftRight, ArrowRight, History, Download, Printer, CheckCircle2, 
@@ -41,18 +42,17 @@ import { decidePlanFeature } from "../services/planAccess";
 import { usePlanCode } from "../hooks/usePlanCode";
 import { getActiveTenant } from "../services/tenant";
 import { loadCompensationSettings } from "../services/team";
-import { printThermalReceipt, format58mmLine } from "../lib/escpos";
 
 import { ReportsOverview } from '../components/reports/ReportsOverview';
 import { ReportsFilters } from '../components/reports/ReportsFilters';
 import { ReportsVoidDialog } from '../components/reports/ReportsVoidDialog';
 import { ReportsSessionDetailModal } from '../components/reports/ReportsSessionDetailModal';
 import { canVoidSales } from '../store/utils/localVoidTransaction';
-const ReportsCharts = lazy(() => import("../components/reports/ReportsCharts"));
-const ReportsSelectedTransferModal = lazy(() => import("./ReportsSelectedTransferModal"));
-const ReportsDiscrepancyDetailModal = lazy(() => import("./ReportsDiscrepancyDetailModal"));
-const ReportsMovementDetailModal = lazy(() => import("./ReportsMovementDetailModal"));
-const ReportsPrintableSession = lazy(() => import("./ReportsPrintableSession"));
+const ReportsCharts = lazyWithRetry(() => import("../components/reports/ReportsCharts"));
+const ReportsSelectedTransferModal = lazyWithRetry(() => import("./ReportsSelectedTransferModal"));
+const ReportsDiscrepancyDetailModal = lazyWithRetry(() => import("./ReportsDiscrepancyDetailModal"));
+const ReportsMovementDetailModal = lazyWithRetry(() => import("./ReportsMovementDetailModal"));
+const ReportsPrintableSession = lazyWithRetry(() => import("./ReportsPrintableSession"));
 
 export default function Reports() {
   const [companyCompensation, setCompanyCompensation] = useState<{ mode: 'fixed_product' | 'sales_percent'; percentRate: number }>({ mode: 'fixed_product', percentRate: 0 });

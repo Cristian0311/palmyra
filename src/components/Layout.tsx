@@ -1,31 +1,14 @@
 import { useShallow } from 'zustand/react/shallow';
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
-  LayoutDashboard,
-  ShoppingCart,
-  Package,
-  Users,
-  Store,
-  Settings,
   Menu,
-  ShieldCheck,
-  ArrowLeftRight,
-  BarChart,
-  Contact,
   LogOut,
-  Truck,
-  ClipboardCheck,
   CreditCard,
-  FileText,
   ChevronLeft,
   ChevronRight,
   RefreshCw,
-  Headphones,
   Download,
   Smartphone,
-  BookOpen,
-  CircleDollarSign,
-  Landmark,
   Sparkles,
   Lock
 } from "lucide-react";
@@ -50,6 +33,8 @@ import { DESKTOP_UPDATE_STATUS_LABELS } from "../lib/desktopUpdate";
 import { useAutoRateSync } from "../hooks/useAutoRateSync";
 import { useLanPresence } from "../hooks/useLanPresence";
 import { canUsePlanFeature, getPlanDisplayName, getPlanVisual, type PlanFeature } from "../services/planAccess";
+import { visibleNavItems as resolveNavItems } from "../utils/navAccess";
+import { isAdminUser } from "../utils/permissions";
 import { 
   CheckCircle2, 
   AlertTriangle, 
@@ -59,37 +44,12 @@ import {
   Loader2
 } from "lucide-react";
 
-const adminNavItems = [
-  { name: "Dashboard", href: "/", icon: LayoutDashboard, permission: "reports.view" },
-  { name: "POS", href: "/pos", icon: ShoppingCart, permission: "pos.access" },
-  { name: "Transferencias", href: "/transfers", icon: ArrowLeftRight, permission: "inventory.manage", requiredFeature: "transfers" as PlanFeature },
-  { name: "Clientes", href: "/customers", icon: Contact, permission: "customers.manage", requiredFeature: "customers_suppliers" as PlanFeature },
-  { name: "Cotizaciones", href: "/quotes", icon: FileText, permission: "pos.access" },
-  { name: "Inventario", href: "/inventory", icon: Package, permission: "inventory.manage" },
-  { name: "Auditoría", href: "/inventory-audit", icon: ClipboardCheck, permission: "inventory.manage", requiredFeature: "inventory_audit" as PlanFeature },
-  { name: "Proveedores", href: "/suppliers", icon: Truck, permission: "suppliers.manage", requiredFeature: "customers_suppliers" as PlanFeature },
-  { name: "Bancos", href: "/banks", icon: Landmark, permission: "settings.manage", requiredFeature: "banking" as PlanFeature },
-  { name: "Garantías y devoluciones", href: "/returns", icon: ShieldCheck, permission: "pos.access", requiredFeature: "warranty_returns" as PlanFeature },
-  { name: "Reportes", href: "/reports", icon: BarChart, permission: "reports.view" },
-  { name: "Configuración", href: "/settings", icon: Settings, public: true },
-  { name: "Equipo", href: "/team", icon: Users, permission: "employees.manage" },
-  { name: "Soporte", href: "/help-center", icon: Headphones, public: true },
-  { name: "Plan", href: "/subscription", icon: Sparkles, permission: "settings.manage" },
-  { name: "Tasa de cambio", href: "/exchange-rate", icon: CircleDollarSign, public: true },
-  { name: "Tutorial", href: "/tutorial", icon: BookOpen, public: true },
-];
-
 // Etiqueta visible acordada con el dueño. La versión real del build sigue
 // siendo __APP_VERSION__ y es la que comparan el detector de actualizaciones
 // y el shell nativo. Los avisos de actualización NUNCA deben usar esta
 // etiqueta: muestran la versión detectada en el manifiesto (1.3.x).
 const APP_VERSION_LABEL = PRODUCT_VERSION_LABEL;
 const APP_VERSION_SHORT = PRODUCT_VERSION_SHORT;
-const cashierNavItems = [
-  { name: "Configuración", href: "/settings", icon: Settings, public: true },
-  { name: "Soporte", href: "/help-center", icon: Headphones, public: true },
-  { name: "POS", href: "/pos", icon: ShoppingCart },
-];
 
 function getPlanCountdown(target: string | null | undefined, nowMs: number) {
   if (!target) return null;
@@ -247,7 +207,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const [showApkPromo, setShowApkPromo] = useState(false);
   const [desktopUpdateDismissed, setDesktopUpdateDismissed] = useState("");
   const [desktopInstalling, setDesktopInstalling] = useState(false);
-  const [showOnlineCatalogInfo, setShowOnlineCatalogInfo] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [logoutConfirmPendingCount, setLogoutConfirmPendingCount] = useState(0);
   const { currentUser, logout, notifications, removeNotification, storeConfig, syncWithSupabase, addNotification, cart, currentBranchId, getCurrentSession } = useStore(useShallow((state) => ({ currentUser: state.currentUser, logout: state.logout, notifications: state.notifications, removeNotification: state.removeNotification, storeConfig: state.storeConfig, syncWithSupabase: state.syncWithSupabase, addNotification: state.addNotification, cart: state.cart, currentBranchId: state.currentBranchId, getCurrentSession: state.getCurrentSession })));
@@ -807,13 +766,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
   // El POS conserva el sidebar compacto pero con nombres visibles.
   // El usuario puede minimizarlo manualmente cuando necesite más espacio.
-  const navItems =
-    currentUser?.role === "admin"
-      ? adminNavItems
-      : adminNavItems.filter(item => Boolean(item.public) || currentUser?.permissions?.includes(item.permission) || item.href === "/pos");
-
-  const baseNavItems = navItems.length > 0 ? navItems : cashierNavItems;
-  const visibleNavItems = baseNavItems.filter(
+  // Las secciones disponibles las decide navAccess: el empleado ve las suyas
+  // (claves antiguas incluidas) y Notificaciones en lugar de Configuración.
+  const navItems = resolveNavItems(currentUser).filter(
     (item, index, items) => items.findIndex((candidate) => candidate.href === item.href) === index
   );
   const currentPlanCode = saasContext?.subscription?.planCode || "";
@@ -822,18 +777,18 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const isPlanLocked = (item: { requiredFeature?: PlanFeature }) => Boolean(currentPlanCode && item.requiredFeature && !canUsePlanFeature(currentPlanCode, item.requiredFeature));
   const getRequiredPlanCode = (feature?: PlanFeature) => feature === 'advanced_analytics' || feature === 'excel_exports' || feature === 'ai_dashboard' || feature === 'warranty_returns' || feature === 'abc_analysis' || feature === 'labels' ? 'pro' : feature ? 'growth' : '';
 
-  const navSectionDefinitions = currentUser?.role === "admin"
+  const navSectionDefinitions = isAdminUser(currentUser)
     ? [
         { label: "Operación", hrefs: ["/", "/pos", "/quotes", "/transfers", "/returns"] },
         { label: "Gestión", hrefs: ["/customers", "/inventory", "/inventory-audit", "/suppliers"] },
         { label: "Finanzas", hrefs: ["/banks", "/reports"] },
         { label: "Administración", hrefs: ["/settings", "/team", "/help-center", "/subscription", "/tutorial", "/exchange-rate"] },
       ]
-    : [{ label: "", hrefs: visibleNavItems.map((item) => item.href) }];
+    : [{ label: "", hrefs: navItems.map((item) => item.href) }];
   const assignedNavHrefs = new Set<string>();
   const navSections = navSectionDefinitions.map((section) => ({
     ...section,
-    items: visibleNavItems.filter((item) => {
+    items: navItems.filter((item) => {
       if (!section.hrefs.includes(item.href) || assignedNavHrefs.has(item.href)) return false;
       assignedNavHrefs.add(item.href);
       return true;
@@ -1044,27 +999,20 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                   const requiredCode = getRequiredPlanCode((item as { requiredFeature?: PlanFeature }).requiredFeature);
                   const requiredPlanName = getPlanDisplayName(requiredCode);
                   const planVisual = getPlanVisual(requiredCode);
-                  const comingSoon = Boolean((item as any).comingSoon);
                   const badge = (item as { badge?: string }).badge;
                   return (
                     <NavLink
                       key={item.href}
                       to={item.href}
                       aria-current={location.pathname === item.href ? "page" : undefined}
-                      onClick={(event) => {
-                        if (comingSoon) {
-                          event.preventDefault();
-                          setShowOnlineCatalogInfo(true);
-                          setSidebarOpen(false);
-                          return;
-                        }
+                      onClick={() => {
                         setSidebarOpen(false);
                         startNavigationFeedback(item.href);
                       }}
                       title={sidebarCollapsed ? (locked ? `${item.name} · Requiere plan ${requiredPlanName}` : item.name) : undefined}
                     >
                       {({ isActive }) => {
-                        const active = isActive && !comingSoon;
+                        const active = isActive;
                         return (
                           <div
                             className={cn(
@@ -1105,11 +1053,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                                   >
                                     <Lock className="h-2 w-2 shrink-0" aria-hidden="true" />
                                     {requiredPlanName}
-                                  </span>
-                                )}
-                                {!locked && comingSoon && (
-                                  <span className="inline-flex shrink-0 rounded-full border border-rose-200 bg-rose-50 px-1.5 py-[1px] text-[7px] font-black uppercase leading-tight tracking-tight text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
-                                    Próximamente
                                   </span>
                                 )}
                                 {!locked && badge && (
@@ -1527,18 +1470,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         )}
-        {showOnlineCatalogInfo && (
-        <div className="palmyra-overlay z-[var(--z-modal)] flex items-center justify-center p-4" onClick={() => setShowOnlineCatalogInfo(false)}>
-          <div className="palmyra-modal-panel w-full max-w-md p-6" onClick={e => e.stopPropagation()}>
-            <div className="w-12 h-12 rounded-2xl bg-violet-100 text-violet-700 flex items-center justify-center"><Store className="w-6 h-6"/></div>
-            <p className="mt-4 text-[10px] font-black uppercase tracking-[0.18em] text-violet-600">Catálogo Online · Próximamente</p>
-            <h3 className="mt-1 text-xl font-black text-slate-900">Una nueva forma de vender en línea</h3>
-            <p className="mt-3 text-sm leading-6 text-slate-600">Esta página será desarrollada en un futuro para que puedas publicar productos, mostrar precios, recibir solicitudes y presentar tu catálogo empresarial desde PALMYRA.</p>
-            <div className="mt-4 rounded-2xl bg-violet-50 border border-violet-100 p-3 text-xs font-bold text-violet-800">Cuando el Catálogo Online esté disponible, el acceso requerirá el plan <b>Ciudadela</b>.</div>
-            <button type="button" onClick={() => setShowOnlineCatalogInfo(false)} className="mt-5 w-full h-11 rounded-xl bg-violet-600 text-white text-xs font-black uppercase">Entendido</button>
-          </div>
-        </div>
-      )}
 
       {/* Overlay for mobile sidebar */}
         {sidebarOpen && (

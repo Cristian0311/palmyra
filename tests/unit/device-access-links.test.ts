@@ -300,7 +300,7 @@ test("la preferencia sobrevive al viaje ida y vuelta por la nube", () => {
   assert.match(mutations, /queue\('store_config',config,'global'\)/);
   // El replay escribe la clave camelCase que el pull lee: con snake_case se perdía.
   const replay = queue.slice(queue.indexOf("case 'receipt_config':"), queue.indexOf("case 'receipt_config':") + 1600);
-  assert.match(replay, /const key = type === 'receipt_config' \? 'receiptConfig' : type === 'catalog_config' \? 'catalogConfig' : 'storeConfig';/);
+  assert.match(replay, /const key = type === 'receipt_config' \? 'receiptConfig' : 'storeConfig';/);
   assert.match(replay, /\[key\]: \{\s*\.\.\.\(currentSettings as any\)\?\.\[key\], \.\.\.incomingConfig \}/);
   assert.doesNotMatch(queue, /settings: \{[^}]*\b(store|receipt|catalog)_config\b/);
   assert.match(replay, /upsert\(\{ company_id: companyId, settings: mergedSettings/);

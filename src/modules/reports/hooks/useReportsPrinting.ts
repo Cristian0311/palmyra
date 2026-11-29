@@ -122,7 +122,10 @@ export function useReportsPrinting(deps: {
       await printThermalReceipt({ lines, openDrawer: false, width: '58mm' });
       addNotification?.("Comprobante de auditoría enviado a impresión", "success");
     } catch (e) {
+      // Mismo criterio que el comprobante de turno: el fallo debe decir por qué
+      // no imprimió, no desaparecer en la consola.
       console.error("Error printing discrepancy ticket:", e);
+      addNotification?.((e as Error)?.message || "No se pudo imprimir el comprobante de auditoría.", "error");
     }
   };
 
@@ -133,6 +136,7 @@ export function useReportsPrinting(deps: {
       addNotification?.("Vale de movimiento enviado a impresión", "success");
     } catch (e) {
       console.error("Error printing cash movement voucher:", e);
+      addNotification?.((e as Error)?.message || "No se pudo imprimir el vale de movimiento.", "error");
     }
   };
 

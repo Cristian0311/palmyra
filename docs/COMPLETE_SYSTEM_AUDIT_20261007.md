@@ -320,9 +320,11 @@ Archivo: src/pages/Tutorial.tsx
 Debe ser principalmente estático/local.
 Debe incluirse en la prueba de cold-start offline.
 
-### Catálogo Online — 🔴 pendiente
-La navegación del sidebar está marcada “Próximamente”.
-No existe una implementación operativa que pueda certificarse.
+### Catálogo Online — ⚫ cancelado (28-nov-2026)
+Quedaba solo un modal del sidebar marcado “Próximamente” que prometía el plan Ciudadela.
+Nunca hubo implementación operativa que certificarse. El 28-nov-2026 el dueño ordenó
+eliminar la funcionalidad: se borró el stub, el tipo de cola `catalog_config` y la
+referencia a `company_catalogs`, tabla ya droppeada por 20261003080000.
 
 ## 6. PWA, caché y actualización
 
@@ -485,7 +487,7 @@ P2:
 - habilitar Leaked Password Protection.
 - auditoría completa de los 122 SECURITY DEFINER.
 - revisar 69 índices no usados con métricas de carga.
-- completar Tasa de cambio y Catálogo Online.
+- completar Tasa de cambio (Catálogo Online: cancelado el 28-nov-2026, ver §5).
 
 ## 13. Veredicto
 

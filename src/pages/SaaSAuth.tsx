@@ -21,6 +21,7 @@ import {
   verifyOfflineSaaSCredential
 } from "../services/offlineSaaSAuth";
 import { isBrowserOffline, isTransientNetworkError } from "../services/offlineNetwork";
+import { hasUserPermission } from "../utils/permissions";
 import { rememberOfflinePosCredential, syncOfflinePosCredentials } from "../services/offlinePosAuth";
 
 type Mode = "signin" | "signup" | "reset" | "recovery" | "sent";
@@ -190,8 +191,8 @@ export default function SaaSAuth() {
     // only their own verifier to avoid enabling offline impersonation.
     if (ctx.companyId && ctx.user.isActive !== false &&
         (ctx.isOwner || ctx.roleKey === "admin" ||
-         ctx.user.permissions?.includes("pos.access") ||
-         ctx.user.permissions?.includes("employees.manage"))) {
+         hasUserPermission(ctx.user, "pos.access") ||
+         hasUserPermission(ctx.user, "employees.manage"))) {
       try {
         await syncOfflinePosCredentials(ctx.companyId);
       } catch (offlinePosError) {
