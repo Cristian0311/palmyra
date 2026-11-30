@@ -1,7 +1,10 @@
 /**
- * Aplica mailer_autoconfirm=true en Supabase Auth (Management API) para que
- * los registros no esperen correo de confirmación, y verifica el cambio con
- * el endpoint público de GoTrue. Lee el token de .secrets sin imprimirlo.
+ * Aplica mailer_autoconfirm en Supabase Auth (Management API) y verifica el
+ * cambio con el endpoint público de GoTrue. `true` = los registros entran sin
+ * esperar correo; `false` = requieren confirmación. Lee el token de .secrets
+ * sin imprimirlo.
+ *
+ * Uso: node scripts/auth-set-autoconfirm.mjs [true|false]
  */
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
@@ -34,6 +37,13 @@ if (!token) {
 // Clave anónima pública embebida en el bundle (src/lib/supabase.ts): no es secreta.
 const ANON_KEY = 'sb_publishable_kwVdr2-FlHXUX9hEQ6pZCQ_4rGMDXyO';
 
+const flag = process.argv[2];
+if (flag !== 'true' && flag !== 'false') {
+  console.error('Debes indicar el estado deseado: node scripts/auth-set-autoconfirm.mjs true|false');
+  process.exit(1);
+}
+const wantAutoconfirm = flag === 'true';
+
 const res = await fetch(`https://api.supabase.com/v1/projects/${projectRef}/config/auth`, {
   method: 'PATCH',
   headers: {
@@ -41,7 +51,7 @@ const res = await fetch(`https://api.supabase.com/v1/projects/${projectRef}/conf
     Authorization: `Bearer ${token}`,
     'Content-Type': 'application/json'
   },
-  body: JSON.stringify({ mailer_autoconfirm: true }),
+  body: JSON.stringify({ mailer_autoconfirm: wantAutoconfirm }),
   signal: AbortSignal.timeout(10_000)
 });
 
@@ -62,10 +72,14 @@ if (s.ok) {
   const pub = await s.json();
   const auto = pub.mailer_autoconfirm === true;
   console.log('Verificación pública (/auth/v1/settings): mailer_autoconfirm =', pub.mailer_autoconfirm);
-  console.log(auto
-    ? 'OK: la confirmación de correo quedó DESACTIVADA. Los registros nuevos entran al instante, sin correo.'
-    : 'ATENCIÓN: la confirmación sigue activa. Revisa la configuración en el dashboard.');
-  if (!auto) process.exit(1);
+  if (auto === wantAutoconfirm) {
+    console.log(auto
+      ? 'OK: confirmación DESACTIVADA. Los registros nuevos entran al instante, sin correo.'
+      : 'OK: confirmación ACTIVADA. Los registros nuevos reciben correo y deben confirmarlo.');
+  } else {
+    console.log('ATENCIÓN: el estado público no coincide con lo solicitado. Espera ~10 s y vuelve a consultar.');
+    process.exit(1);
+  }
 } else {
   console.log('No se pudo verificar con el endpoint público (status ' + s.status + ').');
   process.exit(1);

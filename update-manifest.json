@@ -1,26 +1,26 @@
 {
   "v": 1,
-  "version": "1.3.25",
+  "version": "1.3.26",
   "channel": "stable",
-  "releasedAt": "2026-11-29T02:55:05.202Z",
-  "notes": "# PALMYRA POS 1.3.25\n\n## Panel administrativo: ahora ve el personal de cada empresa\n\n- **Empleados por empresa**: el panel (versión web y consola dentro de la app) lista los empleados operativos de cada compañía con su rol, almacenes, estado y fecha de alta.\n- **Altas recientes**: un feed conjunto muestra cuándo entró un empleado, se envió o aceptó una invitación y se generó o usó un enlace de acceso a un equipo.\n- **Invitaciones y enlaces de acceso**: cada empresa expone sus invitaciones pendientes y los equipos enlazados, incluidos los accesos ya revocados.\n- **Resumen general**: nuevo indicador de empleados dados de alta en los últimos 30 días y conteo total de personal operativo.\n- **Ficha de usuario**: al abrir una cuenta se ve a qué empresas pertenece como personal.\n- **Consola de licencias**: los arriendos (leases) activos de cada empresa son visibles desde el panel.\n\nTodo el acceso al personal pasa por funciones seguras del servidor reservadas a administradores de la plataforma; ninguna tabla de empleados queda expuesta a las apps de cliente.",
+  "releasedAt": "2026-11-30T07:09:24.571Z",
+  "notes": "# PALMYRA POS 1.3.26\n\n## Mantenimiento y verificación de correo\n\n- **Confirmación de correo**: nueva herramienta interna para activar o desactivar el envío de correos de verificación al registrarse, con verificación en vivo del estado del servidor. No cambia el comportamiento de la app.\n- **Registro verificado**: el correo de confirmación quedó reactivado el 30-nov; al crear una cuenta el correo llega desde el servidor de envíos.\n- **Artefactos reconstruidos**: instalador de PC y APK generados con el mismo código de 1.3.25 y firmados con la misma clave, para que los equipos instalados detecten esta actualización.\n\nNo hay cambios de pantalla ni de reglas de negocio respecto a 1.3.25.",
   "rollout": 100,
   "artifacts": [
     {
       "platform": "windows",
       "name": "PALMYRA-POS-Setup.exe",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.25/PALMYRA-POS-Setup.exe",
-      "sha256": "481603f8c90dbd4a08283e02cc3da2f16da3b1a259d6f3b47bca441b902f5a99",
-      "bytes": 114591837
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.26/PALMYRA-POS-Setup.exe",
+      "sha256": "28eba984f053406527312d1e8766349a94889dc8dce1b0af6732a27a4693b428",
+      "bytes": 114592784
     },
     {
       "platform": "android",
       "name": "PALMYRA-Android.apk",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.25/PALMYRA-Android.apk",
-      "sha256": "8c65d5b0dd28266107458adedb2dc0942327c04932a35bda4db048e0e1cf59fd",
-      "bytes": 2725027
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.26/PALMYRA-Android.apk",
+      "sha256": "7ef135c0295f28d739257c2abc4f3583bad20c0a516eb4e637b5950a681dd5b6",
+      "bytes": 2069518
     }
   ],
   "keyId": "palmyra-stable-2026-11",
-  "signature": "2_n2_JitQitJu2SNAzzhh7EMO7bdkXQ-dtnaoSALiiNDZa1UUqCpe3AiOarG71yJLTXD_GxLpzP_BEqmEB_Ggw"
+  "signature": "KlTCq4zGltOlPLZOqLMKFb1fpeLP88rtGSfiPX_tMxs25rzA1_Apu2OZ0OJVfmktgIN9jy9U5dQ6XCuG5vHsMA"
 }
