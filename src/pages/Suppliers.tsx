@@ -4,12 +4,13 @@ import OperationsDialog from '../components/OperationsDialog';
 import { useShallow } from 'zustand/react/shallow';
 import { useCallback, useEffect, useMemo, useRef, useState, type ElementType, type FormEvent } from 'react';
 import {
-  ArrowRight, ArrowUpDown, Ban, Building2, CheckCircle2, Clock, CreditCard, FileText, Mail, MapPin,
-  Package, PackageSearch, Pencil, Phone, Plus, Search, ShoppingCart, Trash2, Truck, Users,
+  ArrowRight, ArrowUpDown, Archive, Ban, Building2, CheckCircle2, Clock, CreditCard, FileText, Mail, MapPin,
+  Package, PackageSearch, Pencil, Phone, Plus, RotateCcw, Search, ShoppingCart, Trash2, Truck, Users,
 } from 'lucide-react';
 import { useStore } from '../store/useStore';
 import type { Product, Supplier, SupplierOrder } from '../types';
 import { loadSaaSContext } from '../services/saas';
+import { loadArchivedSuppliers, type ArchivedSupplier } from '../services/supabaseSync';
 import { canUsePlanFeature } from '../services/planAccess';
 import { getOfflineQueue } from '../services/offlineQueue';
 import { runPendingOrderAction } from '../utils/operationsUi';
@@ -53,6 +54,28 @@ function avatarTone(id: string) {
 }
 function initials(name: string) {
   return name.trim().split(/\s+/).slice(0, 2).map(part => part[0] || '').join('').toUpperCase() || 'PR';
+}
+
+// Un proveedor archivado se reconstruye como Supplier activo. No traemos los
+// productos vinculados (la tabla suppliers no los guarda aquí): se recuperan los
+// datos de contacto y la ficha vuelve a estar disponible para crear órdenes.
+function archivedToSupplier(row: ArchivedSupplier): Supplier {
+  return {
+    id: row.id,
+    name: row.name,
+    phone: row.phone || '',
+    address: row.address || '',
+    email: row.email || '',
+    rating: row.rating || 0,
+    typeOfMerchandise: row.typeOfMerchandise || '',
+    products: [],
+  };
+}
+function archivedLabel(archivedAt: string) {
+  if (!archivedAt) return 'fecha no disponible';
+  const date = new Date(archivedAt);
+  if (Number.isNaN(date.getTime())) return 'fecha no disponible';
+  return `${date.toLocaleDateString('es', { day: '2-digit', month: 'long', year: 'numeric' })} a las ${date.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}`;
 }
 
 function StatBubble({ label, value, sub, icon: Icon, tone }: { label: string; value: string | number; sub?: string; icon: ElementType; tone: string }) {
@@ -216,10 +239,11 @@ function SupplierDetail({ supplier, ordersCount, products, money, onClose, onEdi
 }
 
 function SuppliersContent() {
-  const { suppliers, supplierOrders, products, branches, addSupplier, updateSupplier, deleteSupplier, createSupplierOrder, updateSupplierOrder, getBaseCurrency } = useStore(useShallow(state => ({
+  const { suppliers, supplierOrders, products, branches, addSupplier, updateSupplier, deleteSupplier, restoreSupplier, createSupplierOrder, updateSupplierOrder, getBaseCurrency, syncWithSupabase, isSyncing } = useStore(useShallow(state => ({
     suppliers: state.suppliers, supplierOrders: state.supplierOrders, products: state.products, branches: state.branches,
-    addSupplier: state.addSupplier, updateSupplier: state.updateSupplier, deleteSupplier: state.deleteSupplier,
+    addSupplier: state.addSupplier, updateSupplier: state.updateSupplier, deleteSupplier: state.deleteSupplier, restoreSupplier: state.restoreSupplier,
     createSupplierOrder: state.createSupplierOrder, updateSupplierOrder: state.updateSupplierOrder, getBaseCurrency: state.getBaseCurrency,
+    syncWithSupabase: state.syncWithSupabase, isSyncing: state.isSyncing,
   })));
   const [view, setView] = useState<'suppliers' | 'orders'>('suppliers');
   const [search, setSearch] = useState('');
@@ -241,6 +265,12 @@ function SuppliersContent() {
   // Estable durante toda la sesión del diálogo: si fuera inline, OperationsDialog
   // recibiría una función nueva en cada render.
   const closeSupplierModal = useCallback(() => setSupplierModal(false), []);
+  const [archivedModal, setArchivedModal] = useState(false);
+  const closeArchivedModal = useCallback(() => setArchivedModal(false), []);
+  const [archived, setArchived] = useState<{ loading: boolean; error: string; items: ArchivedSupplier[] }>({ loading: false, error: '', items: [] });
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [restoringAll, setRestoringAll] = useState(false);
+  const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [, setQueueVersion] = useState(0);
@@ -250,6 +280,13 @@ function SuppliersContent() {
     const refreshQueue = () => setQueueVersion(version => version + 1);
     window.addEventListener('offline_queue_updated', refreshQueue);
     return () => { active = false; window.removeEventListener('offline_queue_updated', refreshQueue); };
+  }, []);
+  useEffect(() => {
+    const syncOnline = () => setOnline(typeof navigator === 'undefined' ? true : navigator.onLine);
+    syncOnline();
+    window.addEventListener('online', syncOnline);
+    window.addEventListener('offline', syncOnline);
+    return () => { window.removeEventListener('online', syncOnline); window.removeEventListener('offline', syncOnline); };
   }, []);
 
   const currency = getBaseCurrency().code;
@@ -355,6 +392,58 @@ function SuppliersContent() {
     if (!deleteTarget) return;
     deleteSupplier(deleteTarget.id); setDeleteTarget(null); setSelectedId(null); setMessage('Proveedor eliminado.');
   }
+  async function refreshArchived() {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setArchived(current => ({ loading: false, items: current.items, error: 'Necesitas conexión para recuperar proveedores archivados.' }));
+      return;
+    }
+    setArchived(current => ({ ...current, loading: true, error: '' }));
+    try {
+      const rows = await loadArchivedSuppliers();
+      // Si el proveedor ya volvió al directorio activo local, no debe mostrarse
+      // como archivado aunque la nube aún no confirme el cambio (el push es asíncrono).
+      const activeIds = new Set(useStore.getState().suppliers.map(s => s.id));
+      setArchived({ loading: false, error: '', items: rows.filter(row => !activeIds.has(row.id)) });
+    } catch (err: any) {
+      const detail = err?.message ? String(err.message) : 'Error desconocido.';
+      setArchived({ loading: false, items: [], error: `No se pudieron cargar los proveedores archivados: ${detail}` });
+    }
+  }
+  function openArchived() {
+    resetFeedback();
+    setArchived({ loading: true, error: '', items: [] });
+    setArchivedModal(true);
+    void refreshArchived();
+  }
+  async function restoreArchivedOne(row: ArchivedSupplier) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) { setError('Necesitas conexión para recuperar proveedores archivados.'); return; }
+    setRestoringId(row.id);
+    try {
+      const dispatched = restoreSupplier(archivedToSupplier(row));
+      await refreshArchived();
+      setMessage(dispatched
+        ? `${row.name} restaurado. Ya aparece en Proveedores y en "Nueva orden de compra".`
+        : `${row.name} restaurado en este dispositivo; se sincronizará con la nube cuando puedas.`);
+    } finally { setRestoringId(null); }
+  }
+  async function restoreArchivedAll() {
+    const rows = archived.items;
+    if (!rows.length) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) { setError('Necesitas conexión para recuperar proveedores archivados.'); return; }
+    setRestoringAll(true);
+    try {
+      let dispatched = true;
+      for (const row of rows) dispatched = restoreSupplier(archivedToSupplier(row)) && dispatched;
+      await refreshArchived();
+      setMessage(`${rows.length} ${rows.length === 1 ? 'proveedor restaurado' : 'proveedores restaurados'}. ${dispatched ? 'Ya aparecen en Proveedores y en "Nueva orden de compra".' : 'Quedan guardados en este dispositivo y se sincronizarán con la nube cuando puedas.'}`);
+    } finally { setRestoringAll(false); }
+  }
+  async function reloadSuppliersFromCloud() {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) { setError('Necesitas conexión para volver a cargar los proveedores.'); return; }
+    resetFeedback();
+    try { await syncWithSupabase(); setMessage('Listo. Si un proveedor sigue sin aparecer, revísalo en "Recuperar archivados".'); }
+    catch { setError('No se pudieron volver a cargar los proveedores. Revisa tu conexión e inténtalo de nuevo.'); }
+  }
   function updateOrderItem(index: number, changes: Partial<OrderDraft['items'][number]>) {
     setOrderDraft(current => ({ ...current, items: current.items.map((row, i) => i === index ? { ...row, ...changes } : row) }));
   }
@@ -383,10 +472,13 @@ function SuppliersContent() {
         <button type="button" onClick={() => openOrder()} disabled={!planAllowsPurchases} title={planAllowsPurchases ? 'Crear una orden de compra' : 'Tu plan no incluye Compras'} className={cn(secondaryButton, 'flex-1 sm:flex-none')}>
           <ShoppingCart size={18} aria-hidden="true" /> Nueva orden
         </button>
+        <button type="button" onClick={openArchived} title="Recuperar proveedores eliminados (archivados)" className={cn(secondaryButton, 'flex-1 sm:flex-none')}>
+          <Archive size={18} aria-hidden="true" /> Recuperar archivados
+        </button>
       </div>
     </header>
 
-    {!supplierModal && !orderModal && !confirmation && !deleteTarget && feedback}
+    {!supplierModal && !orderModal && !confirmation && !deleteTarget && !archivedModal && feedback}
 
     <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
       <StatBubble label="Proveedores" value={suppliers.length} sub={`${suppliers.filter(s => !s.products?.length).length} sin mercancía asociada`} icon={Users} tone="from-violet-500 to-indigo-600" />
@@ -559,7 +651,21 @@ function SuppliersContent() {
           <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-violet-50 text-violet-600 dark:bg-violet-950/40 dark:text-violet-300"><Users size={26} aria-hidden="true" /></span>
           <h2 className="mt-3 text-lg font-black text-primary">{search ? 'Sin coincidencias' : 'Aún no hay proveedores'}</h2>
           <p className="mx-auto mt-1 max-w-md text-secondary">{search ? 'Prueba con otro nombre, teléfono o tipo de mercancía.' : 'Registra el primer proveedor para organizar compras, precios y recepciones.'}</p>
-          {!search && <button type="button" onClick={() => openSupplier()} className={cn(primaryButton, 'mt-4')}><Plus size={16} aria-hidden="true" /> Registrar proveedor</button>}
+          {!search && (
+            <div className="mx-auto mt-4 max-w-md">
+              <button type="button" onClick={() => openSupplier()} className={primaryButton}><Plus size={16} aria-hidden="true" /> Registrar proveedor</button>
+              {suppliers.length === 0 && (
+                <div className="mt-4 space-y-3 rounded-xl border border-base bg-subtle p-3 text-left">
+                  <p className="text-secondary" style={{ fontSize: 13 }}>Los proveedores que eliminas se <strong className="text-primary">archivan</strong>, no se borran: puedes recuperarlos desde aquí.</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={openArchived} className={secondaryButton}><Archive size={16} aria-hidden="true" /> Recuperar archivados</button>
+                    {online && <button type="button" onClick={() => void reloadSuppliersFromCloud()} disabled={isSyncing} className={secondaryButton}><RotateCcw size={16} aria-hidden="true" /> {isSyncing ? 'Cargando…' : 'Volver a cargar'}</button>}
+                  </div>
+                  {!online && <p className="text-muted" style={{ fontSize: 12 }}>Estás sin conexión; «Volver a cargar» estará disponible al reconectar.</p>}
+                </div>
+              )}
+            </div>
+          )}
         </section>
       )
     ) : (
@@ -635,15 +741,75 @@ function SuppliersContent() {
     {deleteTarget && (
       <OperationsDialog title="Eliminar proveedor" onClose={() => setDeleteTarget(null)}>
         <div className="space-y-4">
-          <p className="text-secondary">¿Eliminar a <strong className="text-primary">{deleteTarget.name}</strong>? Se borrará su ficha y los precios de compra asociados. Esta acción no se puede deshacer.</p>
+          <p className="text-secondary">¿Eliminar a <strong className="text-primary">{deleteTarget.name}</strong>? Se <strong className="text-primary">archivará</strong>: dejará de verse en Proveedores y en «Nueva orden de compra», pero podrás recuperarlo desde «Recuperar archivados».</p>
           {ordersFor(deleteTarget.id) > 0 && <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">Tiene órdenes registradas; por seguridad no se puede eliminar.</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" onClick={() => setDeleteTarget(null)} className={secondaryButton}>Volver</button>
-            <button type="button" onClick={confirmDeleteSupplier} disabled={ordersFor(deleteTarget.id) > 0} className={dangerButton}><Trash2 size={16} aria-hidden="true" /> Eliminar definitivamente</button>
+            <button type="button" onClick={confirmDeleteSupplier} disabled={ordersFor(deleteTarget.id) > 0} className={dangerButton}><Trash2 size={16} aria-hidden="true" /> Archivar proveedor</button>
           </div>
         </div>
       </OperationsDialog>
     )}
+
+    {archivedModal && (() => {
+      const restoring = restoringAll || Boolean(restoringId);
+      return (
+        <OperationsDialog title="Recuperar proveedores archivados" busy={restoring} onClose={closeArchivedModal} size="lg">
+          <div className="space-y-4">
+            {feedback}
+            <p className="text-secondary" style={{ fontSize: 13 }}>Al eliminar un proveedor se <strong className="text-primary">archiva</strong>, no se borra. Restaurarlo lo vuelve a mostrar en Proveedores y en «Nueva orden de compra».</p>
+
+            {archived.loading ? (
+              <p role="status" className="flex items-center gap-2 rounded-xl border border-base bg-subtle p-3 text-secondary"><Clock size={16} className="shrink-0" aria-hidden="true" /> Cargando proveedores archivados…</p>
+            ) : archived.error ? (
+              <div className="space-y-3 rounded-xl border border-red-200 bg-red-50 p-3 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+                <p role="alert" className="flex items-start gap-2 font-semibold"><Ban size={16} className="mt-0.5 shrink-0" aria-hidden="true" />{archived.error}</p>
+                <button type="button" onClick={() => void refreshArchived()} className={secondaryButton}><RotateCcw size={16} aria-hidden="true" /> Reintentar</button>
+              </div>
+            ) : archived.items.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-base p-4 text-center text-secondary">No hay proveedores archivados. Si eliminaste un proveedor, recupéralo aquí o crea uno nuevo.</p>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold text-muted" style={{ fontSize: 12 }}>{archived.items.length} {archived.items.length === 1 ? 'proveedor archivado' : 'proveedores archivados'}</p>
+                  <button type="button" onClick={() => void refreshArchived()} disabled={restoring} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-base bg-secondary px-2.5 font-black uppercase text-secondary transition-colors hover:border-violet-400 hover:text-violet-700 disabled:opacity-50 dark:hover:text-violet-300" style={{ fontSize: 11 }}>
+                    <RotateCcw size={13} aria-hidden="true" /> Actualizar
+                  </button>
+                </div>
+                <ul className="divide-y divide-base overflow-hidden rounded-2xl border border-base bg-secondary">
+                  {archived.items.map(row => {
+                    const rowBusy = restoringAll || restoringId === row.id;
+                    return (
+                      <li key={row.id} className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between sm:px-4">
+                        <div className="min-w-0">
+                          <p className="break-words font-black text-primary">{row.name}</p>
+                          {row.phone
+                            ? <p className="mt-0.5 flex items-center gap-1.5 text-secondary" style={{ fontSize: 12 }}><Phone size={13} className="shrink-0 text-muted" aria-hidden="true" /><span className="break-words">{row.phone}</span></p>
+                            : <p className="mt-0.5 text-muted" style={{ fontSize: 12 }}>Sin teléfono</p>}
+                          <p className="mt-0.5 flex items-start gap-1.5 text-muted" style={{ fontSize: 12 }}><Clock size={12} className="mt-0.5 shrink-0" aria-hidden="true" /><span className="break-words">archivado el {archivedLabel(row.archivedAt)}</span></p>
+                        </div>
+                        <button type="button" onClick={() => void restoreArchivedOne(row)} disabled={restoring} className={cn(secondaryButton, 'shrink-0')}>
+                          {rowBusy ? 'Restaurando…' : <><CheckCircle2 size={16} aria-hidden="true" /> Restaurar</>}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
+
+            <div className="flex flex-wrap justify-end gap-2 border-t border-base pt-4">
+              <button type="button" onClick={closeArchivedModal} className={secondaryButton}>Cerrar</button>
+              {archived.items.length > 0 && !archived.loading && !archived.error && (
+                <button type="button" onClick={() => void restoreArchivedAll()} disabled={restoring} className={primaryButton}>
+                  {restoringAll ? 'Restaurando…' : `Restaurar todos (${archived.items.length})`}
+                </button>
+              )}
+            </div>
+          </div>
+        </OperationsDialog>
+      );
+    })()}
 
     {detailOrder && !orderModal && !confirmation && (() => {
       const meta = statusStyles[detailOrder.status] || statusStyles.pending;

@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   dedupeOfflineQueueItems,
   describeOfflineQueueType,
+  isReplayableOfflineQueueType,
   listPendingOfflineOperations,
+  normalizeOfflineQueueItem,
   summarizeOfflineQueue
 } from "../../src/services/offline/syncContract";
 import type { OfflineActionType, OfflineQueueItem } from "../../src/services/offlineQueueTypes";
@@ -74,4 +76,60 @@ test("pending operation list excludes conflicts, orders oldest first and caps th
   assert.equal(pending[0].status, "failed");
   assert.equal(pending[0].lastError, "network");
   assert.equal(pending[0].queuedAt, "2026-11-17T08:00:00.000Z");
+});
+
+test("replayability follows exactly the types the engine can process", () => {
+  assert.equal(isReplayableOfflineQueueType("transaction"), true);
+  assert.equal(isReplayableOfflineQueueType("device_access_revoke"), true);
+  // El tipo del catálogo público se retiró de la unión: ningún handler lo procesa.
+  assert.equal(isReplayableOfflineQueueType("catalog_config"), false);
+  assert.equal(isReplayableOfflineQueueType(""), false);
+  assert.equal(isReplayableOfflineQueueType("constructor"), false);
+});
+
+test("an orphan type stops counting as pending after hydration and counts as a conflict", () => {
+  const hydrated = normalizeOfflineQueueItem(
+    queued({ id: "orphan-1", type: "catalog_config" as OfflineActionType, status: "pending" })
+  );
+
+  assert.equal(hydrated.status, "conflict");
+  assert.equal(hydrated.failureKind, "permanent");
+  assert.match(String(hydrated.failureReason), /ya no existe en la versi[oó]n actual de PALMYRA/);
+  assert.equal(hydrated.lastError, hydrated.failureReason);
+  assert.ok(Number.isFinite(Date.parse(String(hydrated.failureAt))));
+  assert.equal(hydrated.nextRetryAt, undefined);
+  // Un fallo previo conserva su antigüedad real.
+  const older = normalizeOfflineQueueItem(
+    queued({ id: "orphan-2", type: "catalog_config" as OfflineActionType, status: "failed", failureAt: "2026-11-10T08:00:00.000Z" })
+  );
+  assert.equal(older.failureAt, "2026-11-10T08:00:00.000Z");
+  // El respaldo legible de describeOfflineQueueType sigue intacto.
+  assert.equal(describeOfflineQueueType("catalog_config"), "Catalog config");
+
+  const counts = summarizeOfflineQueue([
+    hydrated,
+    queued({ id: "row-p", actionId: "sale-9", type: "transaction", status: "pending" }),
+  ]);
+  assert.equal(counts.pending, 1);
+  assert.equal(counts.conflicts, 1);
+});
+
+test("the deduped counts equal the number of rows the pending-operations panel lists", () => {
+  const rows = [
+    queued({ id: "a1", actionId: "sale-1", type: "transaction", status: "pending" }),
+    queued({ id: "a2", actionId: "sale-1", type: "transaction", status: "failed", retryCount: 2 }),
+    queued({ id: "b1", actionId: "cfg-9", type: "catalog_config" as OfflineActionType, status: "pending" }),
+    queued({ id: "c1", actionId: "cust-1", type: "customer", status: "conflict" }),
+    queued({ id: "d1", actionId: "move-1", type: "cash_movement", status: "pending" }),
+  ].map(item => normalizeOfflineQueueItem(item));
+
+  // El panel lista dedupeOfflineQueueItems(...) y anuncia getOfflineQueueCounts(),
+  // que comparte la semántica de summarizeOfflineQueue: mismos números, siempre.
+  const listed = dedupeOfflineQueueItems(rows);
+  const counts = summarizeOfflineQueue(rows);
+
+  assert.equal(listed.length, counts.total);
+  assert.equal(listed.length, counts.pending + counts.conflicts);
+  assert.equal(counts.pending, listed.filter(item => item.status !== "conflict").length);
+  assert.equal(counts.conflicts, listed.filter(item => item.status === "conflict").length);
 });

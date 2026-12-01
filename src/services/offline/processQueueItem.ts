@@ -197,7 +197,7 @@ function withRetryTrace(error: unknown, item: OfflineQueueItem): unknown {
     ? rawMessage
     : describeSyncFailure(source?.code ?? rawMessage, item?.type);
   const tail = isPermanent
-    ? `Intento ${attempts}: el servidor rechazó esta operación de forma definitiva y no se volverá a reintentar. Repítela o elimínala desde Configuración > Monitor de Logs.`
+    ? `Intento ${attempts}: el servidor rechazó esta operación de forma definitiva y no se volverá a reintentar. Repítela o elimínala desde la lista de la cola (pulsa el indicador de pendientes).`
     : `${baseMessage} · Intento ${attempts}: la operación se conserva en la cola (estado de error visible) hasta que se corrija la causa o se descarte manualmente.`;
   const annotated = Object.assign(
     new Error(isPermanent ? `${baseMessage} · ${tail}` : tail),

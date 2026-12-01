@@ -314,6 +314,26 @@ export function describeOfflineQueueType(type: string): string {
   return readable.charAt(0).toUpperCase() + readable.slice(1);
 }
 
+/**
+ * Causa única y legible para las filas cuyo tipo de operación salió de la app
+ * (por ejemplo, el de un bundle viejo ya retirado). No es un fallo del servidor:
+ * el motor caería en el `default` de `processQueueItem` y rechazaría la fila para
+ * siempre, así que no tiene sentido conservarla como pendiente.
+ */
+export const ORPHAN_QUEUE_FAILURE_REASON =
+  'Este tipo de operación ya no existe en la versión actual de PALMYRA. Puedes quitarla de la cola; no se enviará nunca.';
+
+/**
+ * Un tipo es replayable solo si el motor lo conoce. Los 58 miembros de
+ * `OfflineActionType` son exactamente las 58 claves de `QUEUE_TYPE_LABELS` y los
+ * 58 `case` de `processQueueItem.ts` (lo fija tests/unit/queue-label-coverage),
+ * así que "no está en QUEUE_TYPE_LABELS" equivale a "ningún handler puede
+ * procesarla": esa fila jamás dejará de estar pendiente por sí sola.
+ */
+export function isReplayableOfflineQueueType(type: string): boolean {
+  return Object.prototype.hasOwnProperty.call(QUEUE_TYPE_LABELS, String(type ?? ''));
+}
+
 function queueStatusRank(status: OfflineQueueItem['status']): number {
   if (status === 'conflict') return 4;
   if (status === 'processing') return 3;
@@ -439,6 +459,26 @@ export function normalizeOfflineQueueItem(
     ? Number(options?.deviceSequence)
     : Number(item.deviceSequence);
   if (Number.isFinite(sequence) && sequence > 0) normalized.deviceSequence = sequence;
+  // Hidratación de filas huérfanas: un tipo que ya no tiene handler no puede
+  // reintentarse jamás (el motor caería en el `default` de processQueueItem y lo
+  // marcaría conflicto solo si hay sesión y red; offline se quedaría "pendiente"
+  // para siempre inflando la burbuja). Se clasifica AQUÍ, el único punto que
+  // comparten `migrateLegacyQueue` (que reescribe IndexedDB con el resultado),
+  // `refreshOfflineQueueCounts` (espejo en memoria) y `readDurableOfflineQueue`:
+  // así el espejo y el almacén durable convergen sin borrar ninguna fila.
+  if (!isReplayableOfflineQueueType(String(normalized.type ?? ''))) {
+    normalized.status = 'conflict';
+    normalized.failureKind = 'permanent';
+    normalized.failureReason = ORPHAN_QUEUE_FAILURE_REASON;
+    normalized.lastError = ORPHAN_QUEUE_FAILURE_REASON;
+    normalized.nextRetryAt = undefined;
+    // Si la fila ya traía una marca de fallo se conserva: la antigüedad del
+    // conflicto real es más útil que la del momento en que la app la clasifica.
+    const previousFailureAt = Date.parse(String(item.failureAt || ''));
+    normalized.failureAt = Number.isFinite(previousFailureAt)
+      ? String(item.failureAt)
+      : new Date().toISOString();
+  }
   return normalized;
 }
 
@@ -559,7 +599,7 @@ export function describeQueueItemFailure(
       ? ` (hace ${minutes < 60 ? `${minutes} min` : `${Math.round(minutes / 60)} h`})`
       : '';
     const terminal = item?.failureKind === 'permanent'
-      ? ' No se volverá a reintentar: repite la operación o descártala desde el Monitor de Logs.'
+      ? ' No se volverá a reintentar: repite la operación o descártala desde la lista de la cola.'
       : ' Sigue guardada y se reintentará automáticamente.';
     return `${labelPrefix}: ${body}${stamp}${retryNote}${terminal}${code ? ` Código: ${code}.` : ''}`;
   }
@@ -571,7 +611,7 @@ export function describeQueueItemFailure(
     const body = translated.startsWith(`${label}: `) ? translated.slice(label.length + 2) : translated;
     return `${labelPrefix}: ${body}${retryNote}`;
   }
-  return `${labelPrefix}: sigue ${(item?.status === 'conflict' || item?.failureKind === 'permanent') ? 'en conflicto' : 'pendiente'} sin causa registrada${retryNote}. Abre Configuración > Monitor de Logs para ver el evento técnico y vuelve a sincronizar.`;
+  return `${labelPrefix}: sigue ${(item?.status === 'conflict' || item?.failureKind === 'permanent') ? 'en conflicto' : 'pendiente'} sin causa registrada${retryNote}. Abre la lista de la cola (pulsa el indicador de pendientes) para ver el detalle y vuelve a sincronizar.`;
 }
 
 function shortActionRef(actionId: unknown): string {

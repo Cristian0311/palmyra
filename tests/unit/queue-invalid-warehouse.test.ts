@@ -178,7 +178,7 @@ test("describeQueueItemFailure elimina el callejón sin salida del ítem pendien
   const blind = stuckReconcile({ status: "pending", lastError: undefined, retryCount: 0 });
   const blindText = describeQueueItemFailure(blind);
   assert.match(blindText, /^Conciliación de inventario #05c7577a: sigue pendiente sin causa registrada/);
-  assert.match(blindText, /Monitor de Logs/);
+  assert.match(blindText, /lista de la cola/);
 
   // Conflicto definitivo: dice que no se reintenta y qué hacer.
   const conflict = stuckReconcile({

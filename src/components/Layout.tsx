@@ -19,8 +19,9 @@ import { useStore } from "../store/useStore";
 import { PalmyraWordmark } from "./PalmyraWordmark";
 import { SocialLinks } from "./SocialLinks";
 import { LicenseReadOnlyBanner } from "./LicenseReadOnlyBanner";
-import { getOfflineConflictCount, getOfflineQueueCount, getOfflineQueue, refreshOfflineQueueCounts } from "../services/offlineQueue";
-import { describeQueueItemFailure, describeOfflineQueueType, describeSyncFailure } from "../services/offline/syncContract";
+import { getOfflineConflictCount, getOfflineQueueCount, getOfflineQueue, getOfflineQueueCounts, refreshOfflineQueueCounts } from "../services/offlineQueue";
+import { dedupeOfflineQueueItems, describeQueueItemFailure, describeOfflineQueueType, describeSyncFailure } from "../services/offline/syncContract";
+import OfflineQueueDialog from "./OfflineQueueDialog";
 import { runWithLoading } from "../lib/busy";
 import { PRODUCT_VERSION_LABEL, PRODUCT_VERSION_SHORT } from "../lib/productVersion";
 import { ANDROID_APK_DOWNLOAD, APK_PROMO_DISMISSED_KEY, isAndroidDevice, isPalmyraApp } from "../lib/install";
@@ -148,8 +149,10 @@ function offlineStatusSpeech(state: OfflineIndicatorState, pending: number, conf
 function offlineStatusTitle(state: OfflineIndicatorState, pending: number, conflicts: number): string {
   if (state === "offline") return "Sin conexión: sigues trabajando y se sincroniza al volver el wifi";
   if (state === "syncing") return "Sincronizando operaciones con la nube…";
-  if (conflicts > 0) return `${conflicts} operación(es) en conflicto. Revisa Configuración > Conectividad.`;
-  if (pending > 0) return `${pending} operación(es) pendientes de sincronizar`;
+  // No existe ninguna sección "Conectividad": el propio indicador es la
+  // puerta de entrada a la lista, así que el título debe decir lo que pasa al tocarlo.
+  if (conflicts > 0) return `${conflicts} operación(es) en conflicto. Pulsa el indicador para abrir la lista de operaciones pendientes.`;
+  if (pending > 0) return `${pending} operación(es) pendientes de sincronizar. Pulsa el indicador para ver la lista.`;
   return "Conectado a la nube. Todo sincronizado";
 }
 
@@ -209,6 +212,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const [desktopInstalling, setDesktopInstalling] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [logoutConfirmPendingCount, setLogoutConfirmPendingCount] = useState(0);
+  // El indicador offline ya no es solo decorativo: abre el panel que explica
+  // qué hay detrás del número (lista real de operaciones pendientes).
+  const [offlineQueueOpen, setOfflineQueueOpen] = useState(false);
   const { currentUser, logout, notifications, removeNotification, storeConfig, syncWithSupabase, addNotification, cart, currentBranchId, getCurrentSession } = useStore(useShallow((state) => ({ currentUser: state.currentUser, logout: state.logout, notifications: state.notifications, removeNotification: state.removeNotification, storeConfig: state.storeConfig, syncWithSupabase: state.syncWithSupabase, addNotification: state.addNotification, cart: state.cart, currentBranchId: state.currentBranchId, getCurrentSession: state.getCurrentSession })));
   const location = useLocation();
   const navigate = useNavigate();
@@ -697,10 +703,14 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       // processOfflineQueue ya espera la hidratación durable antes de procesar.
       // El diagnóstico no depende de otra exportación del módulo de cola para
       // evitar incompatibilidades entre chunks PWA de distintas versiones.
-      const finalQueue = getOfflineQueue();
-      const finalPendingCount = finalQueue.filter((item: any) => item?.status !== 'conflict').length;
+      // El número del aviso debe ser EL MISMO que ve la burbuja: operaciones
+      // deduplicadas por clave idempotente (type+actionId), no filas crudas de
+      // la cola, o el toast desmentiría al sidebar tras cada sincronización.
+      const finalQueue = dedupeOfflineQueueItems(getOfflineQueue());
+      const finalCounts = getOfflineQueueCounts();
+      const finalPendingCount = finalCounts.pending;
       setPendingOfflineCount(finalPendingCount);
-      setConflictOfflineCount(finalQueue.filter((item: any) => item?.status === 'conflict').length);
+      setConflictOfflineCount(finalCounts.conflicts);
       if (finalPendingCount > 0 || cloudResult?.success === false) {
         // Nunca ocultar la causa: cada operación pendiente debe quedar trazable
         // por tipo, referencia, estado, reintentos y causa legible. La causa se
@@ -719,13 +729,13 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           cloudResult?.success === false && cloudResult?.message ? `Sincronización nube: ${cloudResult.message}` : '',
           ...queueDetails,
           permanentConflicts.length > 0
-            ? `${permanentConflicts.length} operación(es) rechazadas de forma definitiva: no se volverán a reintentar. Repítelas en el almacén correcto o elimínalas desde Configuración > Monitor de Logs.`
+            ? `${permanentConflicts.length} operación(es) rechazadas de forma definitiva: no se volverán a reintentar. Repítelas en el almacén correcto o elimínalas desde la lista de la cola (pulsa este indicador).`
             : ''
         ].filter(Boolean);
         addNotification(
           `Sincronización incompleta: quedan ${finalPendingCount} operaciones pendientes.`,
           'warning',
-          detailLines.join('\\n') || `La cola reporta ${finalPendingCount} operaciones pendientes, pero no devolvió ningún detalle. Abre Configuración > Monitor de Logs para revisar el evento técnico.`
+          detailLines.join('\\n') || `La cola reporta ${finalPendingCount} operaciones pendientes, pero no devolvió ningún detalle. Abre la lista de la cola (pulsa este indicador) para revisar cada operación.`
         );
       } else {
         addNotification("Sincronización con la nube completada con éxito", 'success');
@@ -900,13 +910,19 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <div title={offlineStatusTitleText}>
+            <button
+              type="button"
+              onClick={() => setOfflineQueueOpen(true)}
+              title={offlineStatusTitleText}
+              aria-label="Abrir la lista de operaciones pendientes de sincronizar"
+              className="flex min-h-11 max-w-full items-center rounded-xl px-1 transition hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
               <OfflineStatusPill
                 state={offlineIndicatorState}
                 pending={safePendingOfflineCount}
                 conflicts={safeConflictOfflineCount}
               />
-            </div>
+            </button>
             <button
               data-palmy-menu-toggle
               type="button"
@@ -1087,10 +1103,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           {sidebarCollapsed ? (
             <button
               type="button"
-              onClick={handleManualSync}
-              disabled={isSyncingOffline || !isOnline}
+              onClick={() => setOfflineQueueOpen(true)}
               className={cn(
-                "relative mx-auto mb-1.5 flex h-8 w-8 items-center justify-center rounded-full border transition-colors disabled:opacity-70",
+                "relative mx-auto mb-1.5 flex h-11 w-11 items-center justify-center rounded-full border transition-colors",
                 !isOnline
                   ? "border-amber-300/80 bg-amber-50 dark:border-amber-900/60 dark:bg-amber-950/40"
                   : isSyncingOffline
@@ -1098,7 +1113,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                   : "border-emerald-300/80 bg-emerald-50 dark:border-emerald-900/60 dark:bg-emerald-950/40"
               )}
               title={offlineStatusTitleText}
-              aria-label={`${offlineStatusTitleText}.${isOnline && hasQueueBacklog ? " Pulsa para sincronizar." : ""}`}
+              aria-label={`${offlineStatusTitleText}. Pulsa para abrir la lista de operaciones pendientes.`}
             >
               <span
                 className={cn(
@@ -1123,11 +1138,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           ) : (
             <button
               type="button"
-              onClick={handleManualSync}
-              disabled={isSyncingOffline || !isOnline}
-              className="mb-1.5 flex w-full min-w-0 items-center rounded-full text-left transition-opacity hover:opacity-90 disabled:opacity-70"
+              onClick={() => setOfflineQueueOpen(true)}
+              className="mb-1.5 flex min-h-11 w-full min-w-0 items-center rounded-full text-left transition-opacity hover:opacity-90"
               title={offlineStatusTitleText}
-              aria-label={`${offlineStatusTitleText}.${isOnline && hasQueueBacklog ? " Pulsa para sincronizar." : ""}`}
+              aria-label={`${offlineStatusTitleText}. Pulsa para abrir la lista de operaciones pendientes.`}
             >
               <OfflineStatusPill
                 state={offlineIndicatorState}
@@ -1485,6 +1499,16 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           {children}
         </div>
         </main>
+
+        {offlineQueueOpen && (
+          <OfflineQueueDialog
+            open={offlineQueueOpen}
+            onClose={() => setOfflineQueueOpen(false)}
+            onSyncNow={handleManualSync}
+            canSync={isOnline}
+            isSyncing={isSyncingOffline}
+          />
+        )}
 
         {logoutConfirmOpen && (
           <div
