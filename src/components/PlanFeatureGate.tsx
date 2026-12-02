@@ -5,6 +5,9 @@ import { loadSaaSContext } from '../services/saas';
 import { canUsePlanFeature, getPlanDisplayName, getRequiredPlanCode, type PlanFeature } from '../services/planAccess';
 import { getPlan } from '../config/saas';
 import { PalmyraWordmark } from './PalmyraWordmark';
+import PlanPrice from './PlanPrice';
+import { usePlanDiscounts } from '../hooks/usePlanDiscounts';
+import { discountPercentFor } from '../config/planPricing';
 
 const DEFAULT_HIGHLIGHTS = [
   'Sección incluida en este plan',
@@ -53,6 +56,7 @@ export default function PlanFeatureGate({
 
   if (state.allowed) return <>{children}</>;
 
+  const planDiscounts = usePlanDiscounts();
   const requiredPlan = getPlan(state.required);
   const requiredName = requiredPlan.name;
   const currentName = getPlanDisplayName(state.plan);
@@ -141,9 +145,9 @@ export default function PlanFeatureGate({
                 <p className="text-[8px] font-black uppercase tracking-[.14em] text-slate-500 dark:text-slate-400">Se desbloquea con</p>
                 <p className="mt-1 text-base font-black text-slate-950 dark:text-white">{requiredName}</p>
               </div>
-              <span className="shrink-0 rounded-xl bg-white px-2.5 py-1.5 text-[9px] font-black text-violet-700 shadow-sm ring-1 ring-violet-100 dark:bg-slate-800 dark:text-violet-300 dark:ring-slate-700">
-                US${requiredPlan.price}/mes
-              </span>
+              <div className="shrink-0 rounded-xl bg-white px-2.5 py-1.5 text-[9px] font-black text-violet-700 shadow-sm ring-1 ring-violet-100 dark:bg-slate-800 dark:text-violet-300 dark:ring-slate-700">
+                <PlanPrice basePrice={requiredPlan.price} percent={discountPercentFor(planDiscounts, requiredPlan.code)} suffix="/mes" size="xs" className="justify-end" />
+              </div>
             </div>
             <p className="mt-2 text-[10px] font-bold leading-5 text-slate-600 dark:text-slate-300 break-words">{limits}</p>
             <ul className="mt-3 space-y-1.5">

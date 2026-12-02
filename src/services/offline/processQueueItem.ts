@@ -745,7 +745,7 @@ async function replayQueueItem(supabase: any, item: OfflineQueueItem): Promise<b
       const id = String(data?.id || '');
       if (!id) throw new PermanentSyncError('Eliminación de proveedor sin ID');
       const ok = await deleteSupplierFromSupabase(id);
-      if (!ok) throw new Error('No se pudo sincronizar la desactivación del proveedor.');
+      if (!ok) throw new Error('No se pudo sincronizar la eliminación del proveedor.');
       return true;
     }
     case 'bank_internal_transfer': {

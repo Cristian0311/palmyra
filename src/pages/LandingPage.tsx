@@ -10,8 +10,11 @@ import {
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { PalmyraWordmark } from "../components/PalmyraWordmark";
+import PlanPrice from "../components/PlanPrice";
 import { SocialLinks } from "../components/SocialLinks";
 import { useDocumentScrollPage } from "../hooks/useDocumentScrollPage";
+import { usePlanDiscounts } from "../hooks/usePlanDiscounts";
+import { discountPercentFor } from "../config/planPricing";
 import { PRODUCT_DISPLAY_VERSION } from "../lib/productVersion";
 
 const CITY_IMAGE = "/landing/palmyra-ruins.webp";
@@ -156,22 +159,22 @@ const areas: LandingArea[] = [
 
 const plans = [
   {
-    code: "free", icon: CloudOff, name: "Gratis", price: "0 USD", note: "Sin vencimiento", warehouses: "1 almacén", employees: "1 empleado + propietario", products: "25 tipos de productos/SKUs",
+    code: "free", icon: CloudOff, name: "Gratis", priceUsd: 0, note: "Sin vencimiento", warehouses: "1 almacén", employees: "1 empleado + propietario", products: "25 tipos de productos/SKUs",
     description: "Operación básica sin vencimiento, con respaldo comercial en la nube incluido.",
     features: ["POS básico", "Caja en efectivo", "Inventario básico", "Reportes básicos", "Modo offline", "Respaldo comercial en la nube"], featured: false
   },
   {
-    code: "starter", icon: Sparkles, name: "Oasis", price: "$10", note: "Inicio esencial", warehouses: "1 almacén", employees: "2 empleados + administrador", products: "50 tipos de productos/SKUs",
+    code: "starter", icon: Sparkles, name: "Oasis", priceUsd: 10, note: "Inicio esencial", warehouses: "1 almacén", employees: "2 empleados + administrador", products: "50 tipos de productos/SKUs",
     description: "Para comenzar a vender y controlar lo esencial sin complicaciones.",
     features: ["Punto de venta", "Inventario y caja", "Equipo con roles", "Reportes básicos", "Modo offline"], featured: false
   },
   {
-    code: "growth", icon: CaravanIcon, name: "Caravana", price: "$15", note: "Operación en expansión", warehouses: "3 almacenes", employees: "4 empleados + administrador", products: "150 tipos de productos/SKUs",
+    code: "growth", icon: CaravanIcon, name: "Caravana", priceUsd: 15, note: "Operación en expansión", warehouses: "3 almacenes", employees: "4 empleados + administrador", products: "150 tipos de productos/SKUs",
     description: "Para negocios que ya mueven mercancía entre varios puntos y necesitan más control.",
     features: ["Punto de venta", "Inventario y caja", "Clientes y proveedores", "Modo offline", "Compras y recepción", "Transferencias entre almacenes", "Reportes avanzados", "Equipo con roles", "Operación multi-almacén"], featured: true
   },
   {
-    code: "pro", icon: CitadelIcon, name: "Ciudadela", price: "$25", note: "Control empresarial", warehouses: "7 almacenes", employees: "10 empleados + administrador", products: "300 tipos de productos/SKUs",
+    code: "pro", icon: CitadelIcon, name: "Ciudadela", priceUsd: 25, note: "Control empresarial", warehouses: "7 almacenes", employees: "10 empleados + administrador", products: "300 tipos de productos/SKUs",
     description: "Para empresas con mayor estructura, más ubicaciones y análisis profundo.",
     features: ["Punto de venta", "Inventario y caja", "Clientes y proveedores", "Modo offline", "Compras y recepción", "Transferencias entre almacenes", "Reportes avanzados", "Equipo con roles", "Operación multi-almacén", "Analítica avanzada", "Soporte prioritario"], featured: false
   }
@@ -472,6 +475,7 @@ export default function LandingPage({ signedIn = false }: { signedIn?: boolean }
   const [active, setActive] = useState("dashboard");
   const [mobileMenu, setMobileMenu] = useState(false);
   const [pendingAuth, setPendingAuth] = useState<"signin" | "signup" | null>(null);
+  const planDiscounts = usePlanDiscounts();
   const current = useMemo(() => areas.find(item => item.id === active) || areas[0], [active]);
 
   // Si React Router no llega a cambiar de pantalla (por ejemplo, porque el
@@ -677,7 +681,7 @@ export default function LandingPage({ signedIn = false }: { signedIn?: boolean }
                 return (
                   <article key={plan.code} className={"relative flex h-full min-w-0 flex-col rounded-2xl p-4 border " + (plan.featured ? "border-[#8B63E6] bg-white shadow-[0_25px_60px_-34px_rgba(101,53,197,.55)]" : "border-violet-100 bg-white/80")}>
                     {plan.featured && <div className="absolute -top-2.5 left-4 px-2.5 py-1 rounded-full bg-[#5B2DBA] text-white text-[11px] font-black uppercase tracking-wider whitespace-nowrap">Más elegido</div>}
-                    <div className="flex items-start justify-between gap-2"><div className="flex min-w-0 flex-1 items-center gap-2"><span className="w-8 h-8 shrink-0 rounded-xl bg-[#EFE8FF] text-[#5B2DBA] flex items-center justify-center"><Icon className="w-4 h-4"/></span><div className="min-w-0"><p className="text-[10px] uppercase tracking-wide text-slate-500 font-black leading-tight break-words">{plan.note}</p><h3 className="text-base font-black text-[#3B1B78] leading-tight break-words">{plan.name}</h3></div></div><p className="shrink-0 whitespace-nowrap text-right text-lg font-black leading-none text-[#3B1B78]">{plan.price}{plan.code !== "free" && <span className="text-[11px] text-slate-500 font-bold">/mes</span>}</p></div>
+                    <div className="flex items-start justify-between gap-2"><div className="flex min-w-0 flex-1 items-center gap-2"><span className="w-8 h-8 shrink-0 rounded-xl bg-[#EFE8FF] text-[#5B2DBA] flex items-center justify-center"><Icon className="w-4 h-4"/></span><div className="min-w-0"><p className="text-[10px] uppercase tracking-wide text-slate-500 font-black leading-tight break-words">{plan.note}</p><h3 className="text-base font-black text-[#3B1B78] leading-tight break-words">{plan.name}</h3></div></div><div className="shrink-0 text-right leading-none"><PlanPrice basePrice={plan.priceUsd} percent={discountPercentFor(planDiscounts, plan.code)} suffix={plan.code !== "free" ? "/mes" : ""} size="md" className="justify-end" /></div></div>
                     <div className="mt-4 rounded-lg bg-[#F7F5FC] border border-violet-50 divide-y divide-violet-100">{[plan.warehouses, plan.employees, plan.products].map((value, index) => <div key={index} className="flex items-baseline justify-between gap-2 px-2.5 py-1.5"><p className="shrink-0 text-[11px] text-slate-500 uppercase font-black leading-tight">{["Almacenes","Empleados","Productos"][index]}</p><p className="min-w-0 text-right text-[11px] font-black text-[#5B2DBA] leading-tight break-words">{value}</p></div>)}</div>
                     <p className="text-[11px] text-slate-500 leading-5 mt-3 break-words">{plan.description}</p>
                     <div className="space-y-1.5 mt-4">{plan.features.map(f => <div key={f} className="flex items-start gap-2 text-[11px] leading-5 text-slate-500"><span className="w-4 h-4 mt-0.5 rounded-md bg-[#EFE8FF] text-[#5B2DBA] flex items-center justify-center shrink-0"><Check className="w-2.5 h-2.5"/></span><span className="min-w-0 break-words">{f}</span></div>)}</div>

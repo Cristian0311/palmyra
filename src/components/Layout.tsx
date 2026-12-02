@@ -1531,7 +1531,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                     Cerrar sesión con operaciones pendientes
                   </h3>
                   <p className="mt-1 text-xs font-medium leading-5 text-secondary">
-                    Hay {logoutConfirmPendingCount} operación(es) offline sin sincronizar. Quedan guardadas en este dispositivo, pero solo se enviarán al volver a entrar con la misma cuenta CON internet: cerrar sesión bloquea el acceso offline hasta entonces. ¿Cerrar sesión?
+                    Hay {logoutConfirmPendingCount} operación(es) offline sin sincronizar. Quedan guardadas en este dispositivo y se enviarán al volver a entrar con la misma cuenta y conexión. También podrás volver a entrar sin conexión con tu correo y contraseña. ¿Cerrar sesión?
                   </p>
                 </div>
               </div>

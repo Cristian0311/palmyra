@@ -523,7 +523,7 @@ export async function deleteBankCardFromSupabase(id:string):Promise<boolean>{
 export async function pushSupplierToSupabase(supplier:Supplier){
   try{const supabase=await onlineClient();const {companyId}=await getActiveTenant();const {error}=await supabase.from('suppliers').upsert({id:supplier.id,company_id:companyId,name:supplier.name,phone:supplier.phone||null,address:supplier.address||null,email:supplier.email||null,rating:Number(supplier.rating)||0,merchandise_type:supplier.typeOfMerchandise||null,active:true},{onConflict:'id'});if(error)throw error;return true;}catch(e:any){await queue('supplier',supplier,supplier.id);return false;}
 }
-export async function deleteSupplierFromSupabase(id:string):Promise<boolean>{try{const supabase=await onlineClient();const {companyId}=await getActiveTenant();const {error}=await supabase.from('suppliers').update({active:false}).eq('id',id).eq('company_id',companyId);if(error)throw error;return true;}catch{return false;}}
+export async function deleteSupplierFromSupabase(id:string):Promise<boolean>{try{const supabase=await onlineClient();const {companyId}=await getActiveTenant();const {error}=await supabase.from('suppliers').delete().eq('id',id).eq('company_id',companyId);if(error)throw error;return true;}catch{return false;}}
 
 export async function pushSupplierOrderToSupabase(order:SupplierOrder){
   try{const supabase=await onlineClient();const {companyId,authUserId}=await getActiveTenant();
@@ -738,7 +738,7 @@ export async function clearSelectedDataFromSupabase(sections:ResetSection[]):Pro
     if(has('reports')){const ids=await listCompanyIds(supabase,'sales',companyId);if(ids.length)await deleteByIdsInBatches(supabase,'sale_items','sale_id',ids);await supabase.from('payments').delete().eq('company_id',companyId);await supabase.from('sales').delete().eq('company_id',companyId);}
     if(has('catalog')){await supabase.from('products').update({status:'archived'}).eq('company_id',companyId);await supabase.from('categories').update({active:false}).eq('company_id',companyId);}
     if(has('customers'))await supabase.from('customers').update({active:false}).eq('company_id',companyId);
-    if(has('suppliers'))await supabase.from('suppliers').update({active:false}).eq('company_id',companyId);
+    if(has('suppliers')){const {error}=await supabase.from('suppliers').delete().eq('company_id',companyId);if(error)failed.push('suppliers: '+error.message);}
     if(has('purchases'))await supabase.from('purchase_orders').update({status:'cancelled'}).eq('company_id',companyId);
     if(has('cash'))await supabase.from('cash_sessions').update({status:'cancelled',closed_at:new Date().toISOString()}).eq('company_id',companyId);
     if(has('bank')){await supabase.from('bank_transactions').delete().eq('company_id',companyId);await supabase.from('bank_accounts').update({active:false}).eq('company_id',companyId);}

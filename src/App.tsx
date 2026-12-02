@@ -500,7 +500,8 @@ export default function App() {
         if (cancelled || !ctx?.companyId) return;
         const active = await touchCurrentDevice(ctx.companyId);
         if (!active) {
-          await signOutSaaSAccount();
+          // El servidor revocó este equipo: el acceso offline también deja de valer.
+          await signOutSaaSAccount({ forgetOfflineAccess: true });
         }
       } catch (error) {
         console.warn("[PALMYRA] Device heartbeat failed:", error);

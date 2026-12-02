@@ -257,7 +257,7 @@ function CompanyDetailModal({ company, plans, onClose, onChanged }: { company: C
             <div className="mt-2.5 grid gap-2 sm:grid-cols-[1.4fr_.8fr_1.4fr_auto]">
               <label className="text-[9px] font-black uppercase text-muted">Plan
                 <select value={planCode} onChange={(e) => setPlanCode(e.target.value)} className="mt-1 h-9 w-full rounded-xl border border-base bg-secondary px-2 text-[11px] font-black text-primary">
-                  {plans.map((item) => <option key={item.code} value={item.code}>{item.name} · {fmtMoney(item.monthly_price, "USD")}/mes</option>)}
+                  {plans.map((item) => <option key={item.code} value={item.code}>{item.name} · {fmtMoney(item.effective_price ?? item.monthly_price, "USD")}/mes</option>)}
                 </select>
               </label>
               <label className="text-[9px] font-black uppercase text-muted">Duración

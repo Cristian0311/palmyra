@@ -50,7 +50,7 @@ export default function Security(){
   try{
    await revokeMyDevice(ctx.companyId,device.id);
    if(device.is_current){
-    await signOutSaaSAccount();
+    await signOutSaaSAccount({ forgetOfflineAccess: true });
     window.location.href="/auth";
     return;
    }

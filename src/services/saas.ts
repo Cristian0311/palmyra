@@ -81,13 +81,26 @@ export async function signInSaaSAccount(email: string, password: string) {
   });
 }
 
-export async function signOutSaaSAccount() {
+export interface SignOutSaaSOptions {
+  /**
+   * Borra el verificador offline y el contexto cacheado de este equipo.
+   * Solo debe usarse cuando el acceso ya no es legítimo: dispositivo revocado
+   * en el servidor o contraseña restablecida. Un cierre de sesión normal los
+   * conserva para volver a entrar sin conexión con la misma contraseña.
+   */
+  forgetOfflineAccess?: boolean;
+}
+
+export async function signOutSaaSAccount(options: SignOutSaaSOptions = {}) {
   clearActiveTenant();
+  const forgetOfflineAccess = options.forgetOfflineAccess === true;
   const scopeUserId = getPalmyraLocalScope()?.userId || null;
   const supabase = getSupabase();
   if (!supabase) {
-    clearCachedSaaSContext();
-    if (scopeUserId) forgetOfflineSaaSCredential(scopeUserId);
+    if (forgetOfflineAccess) {
+      clearCachedSaaSContext();
+      if (scopeUserId) forgetOfflineSaaSCredential(scopeUserId);
+    }
     clearPalmyraLocalScope();
     return;
   }
@@ -101,10 +114,13 @@ export async function signOutSaaSAccount() {
   } catch {}
 
   // Logout is device-local: one phone must never revoke the other phones' cloud sessions.
-  // The offline verifier/context is also cleared only from this device.
-  for (const userId of userIds) {
-    clearCachedSaaSContext(userId);
-    forgetOfflineSaaSCredential(userId);
+  // The salted verifier and cached scope stay on this device so the same account
+  // can sign back in offline with its password (the cached context expires on its own).
+  if (forgetOfflineAccess) {
+    for (const userId of userIds) {
+      clearCachedSaaSContext(userId);
+      forgetOfflineSaaSCredential(userId);
+    }
   }
   try { await supabase.auth.signOut({ scope: 'local' }); } catch (error) {
     console.warn("[PALMYRA] Cierre de sesión remoto no disponible; se limpia la sesión local.", error);

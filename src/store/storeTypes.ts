@@ -150,8 +150,6 @@ export interface AppState {
   addSupplier: (supplier: Supplier) => void;
   updateSupplier: (id: string, supplier: Partial<Supplier>) => void;
   deleteSupplier: (id: string) => void;
-  /** Reactiva un proveedor archivado; true cuando el cambio se despachó a la nube. */
-  restoreSupplier: (supplier: Supplier) => boolean;
   
   supplierOrders: SupplierOrder[];
   createSupplierOrder: (order: SupplierOrder) => void;

@@ -67,7 +67,7 @@ export function createOperationsActions(set: StoreSet, get: StoreGet): any {
       .catch((error) => console.warn('[PALMYRA] No se pudo guardar la eliminación de proveedor en la cola:', error));
     // La cola es duradera y el borrado directo no la toca: sin esto queda una
     // lápida pendiente para siempre (la burbuja nunca vuelve a 0) y el replay del
-    // upsert encolado reactivaría al proveedor que la nube ya archivó.
+    // upsert encolado volvería a crear al proveedor que la nube ya eliminó.
     const dropSupersededQueueRows = () => {
       removeFromOfflineQueueByAction('supplier_delete', actionId);
       for (const item of getOfflineQueue().filter((x) => x.type === 'supplier' && String((x.data as any)?.id ?? '') === id)) {
@@ -83,30 +83,6 @@ export function createOperationsActions(set: StoreSet, get: StoreGet): any {
       queueDeletion();
     }
   },
-  // Reactiva un proveedor archivado (active=false). Reutiliza la vía existente de
-  // alta/actualización para que la store, el almacén local y la nube (pushSupplier
-  // ToSupabase envía active:true) queden alineados, y conserva el gating de
-  // isCloudBusinessSyncAllowed. Devuelve true cuando el cambio se despachó a la
-  // nube, es decir la misma condición que usan add/update.
-  restoreSupplier: (supplier) => {
-    const id = String(supplier?.id || '');
-    if (!id) return false;
-    // Primero descartamos en la cola durable todo lo que volvería a archivar el
-    // proveedor (supplier_delete) o a sobreescribir la fila restaurada con el
-    // payload archivado (upsert 'supplier' encolado para el mismo id).
-    const superseded = getOfflineQueue().filter((item) =>
-      (item.type === 'supplier_delete' || item.type === 'supplier') &&
-      String((item.data as any)?.id ?? '') === id
-    );
-    for (const item of superseded) {
-      removeFromOfflineQueue(item.id).catch(() => {});
-    }
-    const exists = (get().suppliers || []).some((x: Supplier) => x.id === id);
-    if (exists) get().updateSupplier(id, supplier);
-    else get().addSupplier(supplier);
-    return isCloudBusinessSyncAllowed();
-  },
-
   supplierOrders: [],
   createSupplierOrder: (o) => {
     set(state => ({ supplierOrders: [o, ...state.supplierOrders] }));

@@ -1276,66 +1276,6 @@ async function loadSuppliersOrders(options: SuppliersOptions = {}) {
   };
 }
 
-/**
- * Proveedor archivado (active=false) tal y como lo devuelve la nube. El borrado
- * en la app es blando, así que estas filas existen pero ningún dispositivo las
- * ve: el arranque solo trae `active = true`. Esta lectura alimenta el panel de
- * recuperación de Proveedores y `archivedAt` guarda la marca de archivado.
- */
-export interface ArchivedSupplier {
-  id: string;
-  name: string;
-  phone: string;
-  address?: string;
-  email?: string;
-  rating: number;
-  typeOfMerchandise: string;
-  archivedAt: string;
-}
-
-/**
- * Mapeo puro de una fila `suppliers` archivada al modelo de la app. Reutiliza la
- * misma convención que loadSuppliersOrders (línea de merchandising
- * `merchandise_type` -> `typeOfMerchandise`, `rating` numérico con relleno a 0)
- * y usa `updated_at` como el momento del archivado. Se exporta para poder
- * probarlo sin tocar la red.
- */
-export function mapArchivedSupplierRow(x: any): ArchivedSupplier {
-  return {
-    id: x.id,
-    name: x.name || '',
-    phone: x.phone || '',
-    address: x.address || '',
-    email: x.email || '',
-    rating: Number(x.rating) || 0,
-    typeOfMerchandise: x.merchandise_type || '',
-    archivedAt: x.updated_at || '',
-  };
-}
-
-/**
- * Proveedores archivados (active=false) de la empresa activa, más recientes
- * primero y hasta 200 filas. Se resuelve el tenant igual que loadSuppliersOrders.
- *
- * El error se propaga a propósito (sin devolver []): el llamador lo muestra para
- * distinguir "no se pudo cargar" de "no hay archivados".
- */
-export async function loadArchivedSuppliers(): Promise<ArchivedSupplier[]> {
-  const supabase = getSupabase();
-  if (!supabase) throw new Error('Supabase no está configurado en este dispositivo.');
-  const tenant = (await getActiveTenant()) as TenantLike;
-  if (!tenant?.companyId) throw new Error('No se pudo resolver la empresa activa para recuperar proveedores.');
-  const { data, error } = await supabase
-    .from('suppliers')
-    .select('*')
-    .eq('company_id', tenant.companyId)
-    .eq('active', false)
-    .order('updated_at', { ascending: false })
-    .limit(200);
-  if (error) throw error;
-  return (data || []).map(mapArchivedSupplierRow);
-}
-
 async function loadAllData(branchId?:string) {
   const catalog=await loadCatalog();
   const [inventory,transactions,cashSessions,transfers,customers,banks,extras,suppliersOrders]=await Promise.all([

@@ -36,6 +36,8 @@ export interface PlatformPlan {
   currency?: string | null;
   limits: Record<string, unknown>;
   features: Record<string, unknown>;
+  discount_percent?: number | null;
+  effective_price?: number | null;
   active: boolean;
 }
 

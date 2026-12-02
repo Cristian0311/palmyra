@@ -19,6 +19,9 @@ import { registerCurrentDevice } from '../services/device';
 import { getSupabase } from '../lib/supabase';
 import { entryPathForSurface, lockDevAppSurface } from '../lib/appSurface';
 import { PalmyraWordmark } from '../components/PalmyraWordmark';
+import PlanPrice from '../components/PlanPrice';
+import { usePlanDiscounts } from '../hooks/usePlanDiscounts';
+import { applyPlanDiscount, discountPercentFor } from '../config/planPricing';
 
 const input = 'mt-1.5 min-h-11 w-full rounded-xl border border-violet-200 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-600';
 const card = 'rounded-3xl border border-violet-100 bg-white p-4 sm:p-5';
@@ -63,6 +66,7 @@ export default function SaaSOnboarding() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const guardRef = useRef(false);
+  const planDiscounts = usePlanDiscounts();
 
   const selected = getPlan(planCode);
   const selectedMeta = PLAN_META[selected.code];
@@ -74,7 +78,9 @@ export default function SaaSOnboarding() {
     && (!facebookUrl || followFacebook)
     && (!whatsappUrl || followWhatsapp);
   const freePlanLocked = planCode === 'free' && socialLinksAvailable && !socialVerified;
-  const totalUsd = selected.price * months;
+  const selectedPercent = discountPercentFor(planDiscounts, selected.code);
+  const effectiveUnitPrice = applyPlanDiscount(selected.price, selectedPercent);
+  const totalUsd = Math.round(effectiveUnitPrice * months * 100) / 100;
   const paymentLabel = ACQUISITION_PAYMENTS.find((method) => method.code === paymentMethod)?.label || '';
 
   // Una cuenta que ya tiene empresa nunca vuelve a la configuración inicial.
@@ -317,10 +323,7 @@ export default function SaaSOnboarding() {
                       </div>
                       <div className="mt-2 flex items-baseline justify-between gap-2">
                         <h3 className="text-[15px] font-black text-[#3B1B78]">{plan.name}</h3>
-                        <p className="text-lg font-black text-[#3B1B78]">
-                          {plan.price === 0 ? 'Gratis' : `${plan.price} USD`}
-                          {plan.price !== 0 ? <span className="ml-0.5 text-[10px] font-bold text-slate-400">/mes</span> : null}
-                        </p>
+                        <PlanPrice basePrice={plan.price} percent={discountPercentFor(planDiscounts, plan.code)} suffix={plan.price !== 0 ? " USD/mes" : ""} size="md" className="justify-end" />
                       </div>
                       <p className="text-[10px] font-black uppercase tracking-wide text-[#7C4DDE]">{meta.note}</p>
                       <div className="mt-2.5 grid grid-cols-3 gap-1.5">
@@ -427,7 +430,7 @@ export default function SaaSOnboarding() {
                           )}
                         >
                           {value} {value === 1 ? 'mes' : 'meses'}
-                          <span className="mt-0.5 block text-[10px] font-bold text-[#7C4DDE]">{selected.price * value} USD</span>
+                          <span className="mt-0.5 block text-[10px] font-bold text-[#7C4DDE]">{Math.round(applyPlanDiscount(selected.price, selectedPercent) * value * 100) / 100} USD</span>
                         </button>
                       ))}
                     </div>
@@ -485,7 +488,7 @@ export default function SaaSOnboarding() {
                 <span className="text-[10px] font-black uppercase tracking-wide text-slate-500">{planCode === 'free' ? 'Precio' : 'Total'}</span>
                 <span className="text-right">
                   <span className="block text-xl font-black text-[#3B1B78]">{planCode === 'free' ? 'Gratis' : `${totalUsd} USD`}</span>
-                  <span className="block text-[10px] font-bold text-slate-400">{planCode === 'free' ? 'Sin vencimiento' : `${selected.price} USD × ${months} · confirmación manual`}</span>
+                  <span className="block text-[10px] font-bold text-slate-400">{planCode === 'free' ? 'Sin vencimiento' : `${effectiveUnitPrice} USD × ${months} · confirmación manual`}</span>
                 </span>
               </div>
               <button

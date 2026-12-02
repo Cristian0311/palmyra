@@ -2,6 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, Check, CircleDollarSign, CreditCard, RefreshCw, Wallet, X } from "lucide-react";
 import { approvePlanRequest, rejectPlanRequest } from "../../services/platformAdmin";
 import { loadPlanRequests, loadPlatformPayments, type PlatformPayment } from "../../services/platformAdminConsole";
+import PlanPrice from "../PlanPrice";
+import { usePlanDiscounts } from "../../hooks/usePlanDiscounts";
+import { clampDiscountPercent, discountPercentFor } from "../../config/planPricing";
+import { setPlanDiscount } from "../../services/planDiscounts";
 import type { AdminContext, PlanRequestLite } from "./types";
 import { Badge, Empty, FilterTabs, Modal, Pager, SectionCard, fmtDate, fmtMoney, methodLabel, pageSlice } from "./ui";
 
@@ -18,6 +22,8 @@ export default function PaymentsPanel({ ctx }: { ctx: AdminContext }) {
   const [paymentPage, setPaymentPage] = useState(1);
   const [approval, setApproval] = useState<{ request: PlanRequestLite; amount: string; currency: "CUP" | "USD"; reference: string; error: string } | null>(null);
   const [reject, setReject] = useState<{ request: PlanRequestLite; note: string } | null>(null);
+  const planDiscounts = usePlanDiscounts();
+  const [discountDrafts, setDiscountDrafts] = useState<Record<string, string>>({});
 
   const load = async () => {
     setLoading(true);
@@ -48,6 +54,17 @@ export default function PaymentsPanel({ ctx }: { ctx: AdminContext }) {
 
   const pagedRequests = pageSlice(requests, requestPage, 8);
   const pagedPayments = pageSlice(payments, paymentPage, 8);
+
+  const applyDiscount = async (plan: { code: string; name: string; discount_percent?: number | null }) => {
+    const current = Number(plan.discount_percent ?? discountPercentFor(planDiscounts, plan.code)) || 0;
+    const draft = discountDrafts[plan.code];
+    const next = clampDiscountPercent(draft === undefined ? current : draft);
+    await run(
+      () => setPlanDiscount(plan.code, next),
+      next > 0 ? `Descuento de ${next}% aplicado al plan ${plan.name}.` : `Descuento quitado del plan ${plan.name}.`,
+    );
+    setDiscountDrafts((drafts) => ({ ...drafts, [plan.code]: String(next) }));
+  };
 
   const openApproval = (request: PlanRequestLite) => {
     const methodCurrency: "CUP" | "USD" = String(request.payment_method || "").startsWith("cup_") ? "CUP" : "USD";
@@ -154,24 +171,43 @@ export default function PaymentsPanel({ ctx }: { ctx: AdminContext }) {
         <div className="mt-3"><Pager page={pagedPayments.page} pages={pagedPayments.pages} total={pagedPayments.total} onPage={setPaymentPage} /></div>
       </SectionCard>
 
-      <SectionCard title="Catálogo de planes" subtitle="Precios y límites vigentes en la base de datos; así cotiza el registro y la solicitud de extensión." icon={<CircleDollarSign className="h-4 w-4" />}>
+      <SectionCard title="Catálogo de planes" subtitle="Precios y descuentos vigentes en la base de datos; así cotiza el registro y la solicitud de extensión. El descuento (0–90%) se muestra tachado en toda la app." icon={<CircleDollarSign className="h-4 w-4" />}>
         {ctx.plans.length === 0 ? <Empty title="Sin planes cargados" description="Aplica la actualización de planes para que el catálogo esté disponible." /> : (
           <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
             {ctx.plans.map((plan) => {
               const limits = plan.limits || {};
+              const price = Number(plan.monthly_price || 0);
+              const percent = Number(plan.discount_percent ?? discountPercentFor(planDiscounts, plan.code)) || 0;
               return (
                 <article key={plan.id} className="rounded-2xl border border-base bg-primary p-3">
                   <div className="flex items-center justify-between gap-1.5">
                     <p className="text-xs font-black text-primary">{plan.name}</p>
                     <span className={`rounded-full px-1.5 py-0.5 text-[8px] font-black uppercase ${plan.active ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"}`}>{plan.active ? "Activo" : "Inactivo"}</span>
                   </div>
-                  <p className="mt-1.5 text-lg font-black text-primary">{Number(plan.monthly_price || 0) === 0 ? "Gratis" : fmtMoney(plan.monthly_price, plan.currency || "USD")}</p>
-                  <p className="text-[9px] font-bold text-muted">{Number(plan.monthly_price || 0) === 0 ? "para siempre" : "por mes"}</p>
+                  <div className="mt-1.5"><PlanPrice basePrice={price} percent={percent} size="lg" /></div>
+                  <p className="text-[9px] font-bold text-muted">{price === 0 ? "para siempre" : "por mes"}</p>
                   <ul className="mt-2 space-y-0.5 text-[9px] font-bold text-muted">
                     <li>Almacenes: {String(limits.warehouses ?? "—")}</li>
                     <li>Productos: {String(limits.products ?? "—")}</li>
                     <li>Empleados: {String(limits.employees ?? "—")}</li>
                   </ul>
+                  {price > 0 ? (
+                    <div className="mt-2 flex items-center gap-1.5">
+                      <label className="min-w-0 flex-1">
+                        <span className="sr-only">Descuento de {plan.name}</span>
+                        <div className="flex h-8 items-center rounded-lg border border-base bg-secondary px-2">
+                          <input
+                            type="number" min="0" max="90" step="1" inputMode="numeric"
+                            value={discountDrafts[plan.code] ?? String(percent)}
+                            onChange={(e) => setDiscountDrafts((drafts) => ({ ...drafts, [plan.code]: e.target.value }))}
+                            className="w-full bg-transparent text-[11px] font-black text-primary outline-none"
+                          />
+                          <span className="text-[10px] font-black text-muted">%</span>
+                        </div>
+                      </label>
+                      <button type="button" disabled={busy} onClick={() => void applyDiscount(plan)} className="h-8 shrink-0 rounded-lg bg-violet-600 px-2 text-[10px] font-black text-white disabled:opacity-50">Aplicar</button>
+                    </div>
+                  ) : null}
                 </article>
               );
             })}

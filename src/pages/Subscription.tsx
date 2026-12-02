@@ -44,6 +44,9 @@ import {
   type PaidPlanCode,
 } from '../config/saas';
 import { buildWhatsAppPaymentUrl, paymentMethodLabel } from '../utils/whatsapp';
+import PlanPrice from '../components/PlanPrice';
+import { usePlanDiscounts } from '../hooks/usePlanDiscounts';
+import { applyPlanDiscount, discountPercentFor } from '../config/planPricing';
 import { planCancelledAlertLines, planRequestAlertLines, sendOwnerAlert } from '../services/ownerAlerts';
 import { cn } from '../lib/utils';
 
@@ -136,7 +139,10 @@ export default function Subscription() {
   const permanent = isPermanentPlan(currentCode);
   const request = data?.request;
   const pending = request?.status === 'pending';
+  const planDiscounts = usePlanDiscounts();
   const selected = getPlan(planCode);
+  const selectedPercent = discountPercentFor(planDiscounts, selected.code);
+  const selectedUnitPrice = applyPlanDiscount(selected.price, selectedPercent);
   const remotePlan = data?.plans.find((plan) => plan.code === planCode);
   const catalogReady = Boolean(data?.plans.some((plan) => plan.code === 'free'));
   const expiry = subscription?.status === 'trialing' ? subscription.trial_ends_at : subscription?.current_period_end;
@@ -287,7 +293,7 @@ export default function Subscription() {
                 {isCurrent && <span className={cn('rounded-full border px-2.5 py-0.5 text-xs font-bold', styles.chip)}>Plan actual</span>}
               </div>
               <h3 className="mt-3 text-lg font-bold">{plan.name}</h3>
-              <p className="mt-2 flex items-baseline gap-1"><span className="text-3xl font-black">{plan.price}</span><span className="text-sm font-semibold text-muted">USD{plan.code === 'free' ? ' · siempre' : ' / mes'}</span></p>
+              <div className="mt-2"><PlanPrice basePrice={plan.price} percent={discountPercentFor(planDiscounts, plan.code)} suffix={plan.code === 'free' ? ' USD · siempre' : ' USD/mes'} size="xl" /></div>
               <p className="mt-2 text-muted">{plan.description}</p>
               <ul className="mt-4 flex-1 space-y-2">
                 {plan.features.map((feature) => {
@@ -315,7 +321,7 @@ export default function Subscription() {
             <form onSubmit={submit} className="mt-5 space-y-5">
               <fieldset disabled={busy || pending || !catalogReady} className="space-y-5 disabled:opacity-60">
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <label className="block text-sm font-semibold" htmlFor="request-plan">Plan<select id="request-plan" value={planCode} onChange={(event) => setPlanCode(event.target.value as PaidPlanCode)} className="mt-2 min-h-11 w-full rounded-xl border border-base bg-primary px-3 text-sm">{PALMYRA_PLANS.filter((plan) => plan.code !== 'free').map((plan) => <option key={plan.code} value={plan.code}>{plan.name} · {plan.price} USD/mes</option>)}</select></label>
+                  <label className="block text-sm font-semibold" htmlFor="request-plan">Plan<select id="request-plan" value={planCode} onChange={(event) => setPlanCode(event.target.value as PaidPlanCode)} className="mt-2 min-h-11 w-full rounded-xl border border-base bg-primary px-3 text-sm">{PALMYRA_PLANS.filter((plan) => plan.code !== 'free').map((plan) => <option key={plan.code} value={plan.code}>{plan.name} · {applyPlanDiscount(plan.price, discountPercentFor(planDiscounts, plan.code))} USD/mes</option>)}</select></label>
                   <label className="block text-sm font-semibold" htmlFor="request-months">Duración<select id="request-months" value={months} onChange={(event) => setMonths(Number(event.target.value) as BillingMonths)} className="mt-2 min-h-11 w-full rounded-xl border border-base bg-primary px-3 text-sm">{BILLING_MONTHS.map((value) => <option key={value} value={value}>{value} mes(es)</option>)}</select></label>
                 </div>
                 <fieldset>
@@ -332,7 +338,7 @@ export default function Subscription() {
                 <div className="rounded-xl border border-base bg-subtle p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div><p className="font-semibold">{selected.name} · {months} mes(es)</p><p className="mt-1 text-sm text-muted">{paymentMethod.startsWith('cup_') ? 'El importe final en CUP se acuerda y confirma manualmente. No se genera una conversión.' : 'Coordina las instrucciones oficiales con PALMYRA. No hay pasarela ni cobro automático.'}</p></div>
-                    <p className="shrink-0 text-right"><span className="text-xl font-black">{money(selected.price * months)}</span><span className="block text-xs font-semibold text-muted">USD de referencia</span></p>
+                    <p className="shrink-0 text-right"><span className="text-xl font-black">{money(Math.round(selectedUnitPrice * months * 100) / 100)}</span><span className="block text-xs font-semibold text-muted">USD de referencia</span></p>
                   </div>
                   {samePlanRenewal && <p className="mt-3 flex items-start gap-2 border-t border-base pt-3 text-sm"><CalendarPlus className="mt-0.5 h-4 w-4 shrink-0 text-violet-600" aria-hidden="true" /><span>{renewalPreview ? <>Al aprobarse, tu nuevo vencimiento sería el <strong>{date(renewalPreview.end)}</strong>. Conservas los días que ya pagaste.</> : 'La extensión se calcula desde tu vencimiento actual al aprobarse el pago.'}</span></p>}
                 </div>

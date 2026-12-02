@@ -4,8 +4,11 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { getSupabase } from "../lib/supabase";
 import { entryPathForSurface, lockDevAppSurface } from "../lib/appSurface";
 import { PalmyraWordmark } from "../components/PalmyraWordmark";
+import PlanPrice from "../components/PlanPrice";
 import { getPlan } from "../config/saas";
 import { useDocumentScrollPage } from "../hooks/useDocumentScrollPage";
+import { usePlanDiscounts } from "../hooks/usePlanDiscounts";
+import { discountPercentFor } from "../config/planPricing";
 import {
   loadSaaSContext,
   requestSaaSPasswordReset,
@@ -59,6 +62,7 @@ export default function SaaSAuth() {
   useDocumentScrollPage();
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const planDiscounts = usePlanDiscounts();
   const [mode, setMode] = useState<Mode>(params.get("mode") === "signup" ? "signup" : "signin");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -401,7 +405,7 @@ export default function SaaSAuth() {
                 <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-violet-100 bg-[#F7F5FC] px-3 py-2">
                   <span className="text-[11px] leading-5 text-slate-500">
                     Plan elegido: <strong className="text-[#3B1B78]">{plannedPlan.name}</strong>
-                    {plannedPlan.price === 0 ? " · Gratis" : ` · ${plannedPlan.price} USD/mes`}
+                    {plannedPlan.price === 0 ? " · Gratis" : <span className="ml-1 inline-flex align-middle"><PlanPrice basePrice={plannedPlan.price} percent={discountPercentFor(planDiscounts, plannedPlan.code)} suffix=" USD/mes" size="xs" /></span>}
                   </span>
                   <button
                     type="button"
