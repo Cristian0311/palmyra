@@ -96,6 +96,8 @@ export type PlatformPlan = {
   limits: Record<string, unknown>;
   features: Record<string, unknown>;
   active: boolean;
+  discount_percent?: number | null;
+  effective_price?: number | null;
 };
 
 export type PlatformCompanyDetail = {  company: {
@@ -548,6 +550,17 @@ export async function loadClockTamperReports(limit = 200): Promise<PlatformClock
 
 export function loadPlatformPlans() {
   return rpcArray<PlatformPlan>("get_platform_plans");
+}
+
+export async function setPlanDiscount(code: string, percent: number): Promise<void> {
+  const supabase = await assertPlatformAdmin();
+  const normalized = Math.max(0, Math.min(90, Math.round(Number(percent) || 0)));
+  const { error } = await withTimeout(
+    supabase.rpc("set_platform_plan_discount", { p_code: code, p_percent: normalized }),
+    20_000,
+    "El descuento del plan",
+  );
+  if (error) throw new Error(adminErrorMessage(error));
 }
 
 export function loadPlatformUsers(search?: string, limit = 200) {

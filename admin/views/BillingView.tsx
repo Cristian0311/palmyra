@@ -18,6 +18,7 @@ import {
   loadPlanRequests,
   loadPlatformPlans,
   rejectRequest,
+  setPlanDiscount,
   type PlanRequest,
   type PlatformPayment,
   type PlatformPlan,
@@ -46,6 +47,17 @@ function todayStamp() {
   return new Date().toISOString().slice(0, 10);
 }
 
+function planDiscount(plan: PlatformPlan) {
+  const featuresValue = Number(plan.features?.discount_percent);
+  const value = Number(plan.discount_percent ?? (Number.isFinite(featuresValue) ? featuresValue : 0)) || 0;
+  return Math.max(0, Math.min(90, Math.round(value)));
+}
+
+function planPriceWithDiscount(plan: PlatformPlan, percent: number) {
+  const price = Number(plan.monthly_price || 0);
+  return Math.round(price * (100 - percent)) / 100;
+}
+
 export default function BillingView({ onChanged }: { onChanged: () => Promise<void> }) {
   const [filter, setFilter] = useState<Filter>("pending");
   const [requests, setRequests] = useState<PlanRequest[]>([]);
@@ -61,6 +73,8 @@ export default function BillingView({ onChanged }: { onChanged: () => Promise<vo
   const [amount, setAmount] = useState("");
   const [currency, setCurrency] = useState<"CUP" | "USD">("USD");
   const [reference, setReference] = useState("");
+  const [discountDrafts, setDiscountDrafts] = useState<Record<string, string>>({});
+  const [discountBusy, setDiscountBusy] = useState("");
 
   const [payMethod, setPayMethod] = useState("all");
   const [payCurrency, setPayCurrency] = useState("all");
@@ -99,6 +113,30 @@ export default function BillingView({ onChanged }: { onChanged: () => Promise<vo
       setError(adminErrorMessage(err));
     } finally {
       setLoadingPlans(false);
+    }
+  };
+
+  const applyDiscount = async (plan: PlatformPlan) => {
+    const current = planDiscount(plan);
+    const draft = discountDrafts[plan.code];
+    const next = Math.max(0, Math.min(90, Math.round(Number(draft === undefined ? current : draft) || 0)));
+    setDiscountBusy(plan.code);
+    setError("");
+    setNotice("");
+    try {
+      await setPlanDiscount(plan.code, next);
+      setPlans((prev) => prev.map((item) => item.code === plan.code
+        ? { ...item, discount_percent: next, effective_price: planPriceWithDiscount(item, next) }
+        : item));
+      setDiscountDrafts((drafts) => ({ ...drafts, [plan.code]: String(next) }));
+      setNotice(next > 0
+        ? `Descuento de ${next}% aplicado al plan ${plan.name}. El precio tachado ya se muestra en la landing y en la app.`
+        : `Descuento quitado del plan ${plan.name}.`);
+      void onChanged().catch(() => {});
+    } catch (err) {
+      setError(adminErrorMessage(err));
+    } finally {
+      setDiscountBusy("");
     }
   };
 
@@ -340,7 +378,7 @@ export default function BillingView({ onChanged }: { onChanged: () => Promise<vo
 
       <section className="admin-panel">
         <div className="admin-panel__head">
-          <div><p className="admin-kicker">CATÁLOGO</p><h2>Planes disponibles (solo lectura)</h2></div>
+          <div><p className="admin-kicker">CATÁLOGO</p><h2>Planes y descuentos</h2></div>
           <Layers size={17} />
         </div>
         {loadingPlans ? <LoadingBlock label="Cargando catálogo de planes…" /> : null}
@@ -349,11 +387,18 @@ export default function BillingView({ onChanged }: { onChanged: () => Promise<vo
           <div className="admin-plan-catalog">
             {plans.map((plan) => {
               const features = planFeatureKeys(plan);
+              const price = Number(plan.monthly_price || 0);
+              const percent = planDiscount(plan);
+              const currency = plan.currency || "USD";
+              const discounted = percent > 0 && price > 0;
               return (
                 <article key={plan.code} className="admin-plan-card">
                   <header>
                     <div><strong>{plan.name}</strong><span>{plan.code}</span></div>
-                    <b>{formatMoney(plan.monthly_price, plan.currency || "USD")}</b>
+                    <div className="admin-plan-card__price">
+                      {discounted ? <s>{formatMoney(price, currency)}</s> : null}
+                      <b>{formatMoney(discounted ? planPriceWithDiscount(plan, percent) : price, currency)}</b>
+                    </div>
                   </header>
                   <dl className="admin-plan-card__limits">
                     <div><dt>Productos</dt><dd>{String(plan.limits?.products ?? "∞")}</dd></div>
@@ -366,12 +411,26 @@ export default function BillingView({ onChanged }: { onChanged: () => Promise<vo
                       {features.length > 8 ? <span className="admin-feature-chip admin-feature-chip--locked">+{features.length - 8}</span> : null}
                     </div>
                   ) : <p className="admin-muted">Sin funciones declaradas.</p>}
+                  {price > 0 ? (
+                    <div className="admin-plan-discount">
+                      <label>Descuento %
+                        <input
+                          type="number" min="0" max="90" step="1" inputMode="numeric"
+                          value={discountDrafts[plan.code] ?? String(percent)}
+                          onChange={(event) => setDiscountDrafts((drafts) => ({ ...drafts, [plan.code]: event.target.value }))}
+                        />
+                      </label>
+                      <Button variant="primary" disabled={discountBusy === plan.code} onClick={() => void applyDiscount(plan)}>
+                        {discountBusy === plan.code ? "Aplicando…" : "Aplicar"}
+                      </Button>
+                    </div>
+                  ) : null}
                 </article>
               );
             })}
           </div>
         ) : null}
-        <p className="admin-form-hint">El catálogo se edita en la base de datos; desde esta consola solo se consulta y se asigna a cada empresa en su ficha.</p>
+        <p className="admin-form-hint">El descuento (0–90%) se guarda en la base de datos y se refleja tachado en la landing, el registro y la app. Los cambios de precio base del catálogo sí se editan en la base de datos.</p>
       </section>
 
       <section className="admin-grid-3">
