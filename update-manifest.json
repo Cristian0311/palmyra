@@ -1,26 +1,26 @@
 {
   "v": 1,
-  "version": "1.3.28",
+  "version": "1.3.29",
   "channel": "stable",
-  "releasedAt": "2026-12-02T04:08:28.005Z",
-  "notes": "## Novedades 1.3.28\n\n- **Planes con descuento**: el panel administrativo puede aplicar un % de descuento a cada plan. En todas las pantallas el precio original aparece tachado y a la derecha el precio nuevo con el descuento.\n- **Proveedores y Compras**: se eliminó el botón «Recuperar archivados». Al eliminar un proveedor el borrado es definitivo y sus órdenes del historial se conservan en «Órdenes».\n- **Borrado de proveedores**: solo bloquean las órdenes sin cerrar; las recibidas o canceladas ya no impiden eliminar el contacto.\n- **Sin archivado silencioso**: un proveedor ya no puede quedar archivado, ni al eliminar ni al reiniciar datos.",
+  "releasedAt": "2026-12-04T03:41:46.508Z",
+  "notes": "## Novedades 1.3.29\n\n- **Turnos sin trabajador registrado**: si un turno quedó abierto sin identidad sincronizada (sin empleado y sin cuenta asignados), el administrador de la empresa puede reanudarlo con su propia contraseña de PALMYRA. Antes ese caso devolvía siempre «No se pudo identificar al trabajador dueño del turno» y la caja quedaba bloqueada.\n- **Mensaje understandable**: el trabajador ahora ve que ese turno solo lo puede retomar el administrador, en lugar de un error sin salida.\n- **Recuperación de turnos de empleados eliminados**: si el dueño de un turno abierto ya no está en el equipo, el administrador recupera la caja y puede cerrarla con su cuadre normal.\n- **Atribución correcta**: las ventas de un turno recuperado se atribuyen a la cuenta que lo reanudó, y al cerrarlo la caja deja de aparecer sin dueño en el resto de los dispositivos.",
   "rollout": 100,
   "artifacts": [
     {
       "platform": "windows",
       "name": "PALMYRA-POS-Setup.exe",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.28/PALMYRA-POS-Setup.exe",
-      "sha256": "a444fe3d5e379020969d71f172a8654487faf6879c1fddcc046a0b63f20613c4",
-      "bytes": 114602707
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.29/PALMYRA-POS-Setup.exe",
+      "sha256": "1ed0127b9bd8eaa9fd944a76cea762c8d8ea63edb6be9b3ad5a926a1096d9689",
+      "bytes": 114601933
     },
     {
       "platform": "android",
       "name": "PALMYRA-Android.apk",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.28/PALMYRA-Android.apk",
-      "sha256": "5b0607443b83acad940b70cb006cfe15dd7abcb3b949c435c9b2dcb1d4c529b2",
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.29/PALMYRA-Android.apk",
+      "sha256": "fa7968a34a15383935319505e8ccce78790da6e30d0bdf353d2771f823b3cfad",
       "bytes": 2729215
     }
   ],
   "keyId": "palmyra-stable-2026-11",
-  "signature": "B6wLQZmRGOlK_IvcqMo86At5mfxtMbq4ekD6mD83fdcFazW7hWx-a21dYAHpjLq0LxVrCGIociFdyFQ482DQBA"
+  "signature": "A10AZ7VCh--Mz2A83CRWwAkQqwmachVr1jEhytHJU0Mia1wQbiDTmsEgVMUUglxjo7SjmipPPsRPb3qMt90C7w"
 }

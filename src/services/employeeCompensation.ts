@@ -40,6 +40,20 @@ export function findSessionEmployeeUser(
 }
 
 /**
+ * A turn opened while the device could not resolve the account (offline login)
+ * can reach the database with employee_id and opened_by both null, so the
+ * server only labels it with the generic "Administrador" text. Such a turn has
+ * no worker to authenticate against and must be treated as unassigned.
+ */
+export function sessionHasOwnerIdentity(
+  session: Pick<CashRegisterSession, 'employeeId' | 'userId' | 'workingEmployeeIds'>,
+): boolean {
+  if (String(session.employeeId || '').trim()) return true;
+  if (String(session.userId || '').trim()) return true;
+  return (session.workingEmployeeIds || []).some(id => Boolean(String(id || '').trim()));
+}
+
+/**
  * Choose the employee identity to persist on a sale. A transaction may carry the
  * shared authenticated account id when its local session cache is stale; in
  * that case the canonical session employee id is the correct fallback.

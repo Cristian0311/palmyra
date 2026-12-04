@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { findSessionEmployeeUser, resolveSaleEmployeeAttributionId } from '../../src/services/employeeCompensation';
+import { findSessionEmployeeUser, resolveSaleEmployeeAttributionId, sessionHasOwnerIdentity } from '../../src/services/employeeCompensation';
 import type { User } from '../../src/types';
 
 function user(overrides: Partial<User> & Pick<User, 'id' | 'name' | 'baseSalary'>): User {
@@ -88,4 +88,21 @@ test('sale attribution remains backward-compatible when the session has no emplo
     resolveSaleEmployeeAttributionId(undefined, 'owner-auth-id', undefined),
     'owner-auth-id',
   );
+});
+
+test('a turn synced without any identity has no owner to authenticate against', () => {
+  assert.equal(sessionHasOwnerIdentity({ userId: '' }), false);
+});
+
+test('a turn that only carries the generic server label still has no owner identity', () => {
+  const ghost = { userId: '', workerName: 'Administrador', workingEmployeeIds: [] };
+
+  assert.equal(sessionHasOwnerIdentity(ghost), false);
+  assert.equal(findSessionEmployeeUser(ghost, []), undefined);
+});
+
+test('a turn with a recorded worker keeps its owner identity', () => {
+  assert.equal(sessionHasOwnerIdentity({ userId: '', employeeId: 'employee-veronica-pk' }), true);
+  assert.equal(sessionHasOwnerIdentity({ userId: 'owner-auth-id' }), true);
+  assert.equal(sessionHasOwnerIdentity({ userId: '', workingEmployeeIds: ['employee-elier-id'] }), true);
 });

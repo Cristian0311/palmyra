@@ -30,7 +30,7 @@ import { calculateExpectedSessionBalances } from "../modules/pos/utils/cashMath"
 import { buildDiscrepancyDetails, calculateExpectedCashBase, hasRealDifference, round6, shortageBaseAtClose } from "../services/cash/expectedCash";
 import { aggregateTransferPayments, buildTransactionTicketId, finalizeCheckoutPayments } from '../modules/pos/utils/checkoutUtils';
 import { rememberOfflinePosCredential, verifyOfflinePosCredential, rememberOfflinePosResumeGrant, verifyOfflinePosResumeGrant } from "../services/offlinePosAuth";
-import { findSessionEmployeeUser } from "../services/employeeCompensation";
+import { findSessionEmployeeUser, sessionHasOwnerIdentity } from "../services/employeeCompensation";
 import { lazyWithRetry } from "../lib/lazyChunk";
 import { getLocalDateYMD } from "../utils/dateUtils";
 import { buildSessionTurnLabelMap, getSessionTurnLabel } from "../modules/reports/utils/sessionTurnLabels";
@@ -1577,14 +1577,25 @@ export default function POS() {
       return;
     }
 
-    const targetUser =
-      (users || []).find(u =>
-        u.id === targetSession.userId ||
-        (u.name || '').trim().toLowerCase() === (targetSession.workerName || '').trim().toLowerCase()
-      ) ||
-      (currentUser?.id === targetSession.userId ? currentUser : null);
+    // Un turno abierto sin ninguna identidad sincronizada (empleado y cuenta
+    // creadores nulos) llega del servidor solo con la etiqueta genérica
+    // "Administrador": no hay trabajador al que atribuirle la caja ni contraseña
+    // de empleado que verificar. En ese caso, y cuando el trabajador registrado
+    // ya no existe, el administrador de la empresa es quien puede retomar el
+    // turno con su propia contraseña PALMYRA. Durante la hidratación inicial el
+    // roster aún está vacío y no se adopta, para no atribuirle al administrador
+    // la caja de un empleado que todavía no se ha podido cargar.
+    const rosterOwner =
+      findSessionEmployeeUser(targetSession, users || []) ||
+      (currentUser?.id && currentUser.id === targetSession.userId ? currentUser : null);
+    const adminAdopted = currentUser?.role === 'admin' && !rosterOwner && (users || []).length > 0;
+    const targetUser = rosterOwner || (adminAdopted ? currentUser : null);
     if (!targetUser) {
-      setPosError("No se pudo identificar al trabajador dueño del turno.");
+      setPosError(
+        sessionHasOwnerIdentity(targetSession)
+          ? "No se pudo identificar al trabajador dueño del turno."
+          : "Este turno quedó sin trabajador registrado. Solo el administrador de la empresa puede reanudarlo con su contraseña de PALMYRA."
+      );
       return;
     }
 
@@ -1631,13 +1642,19 @@ export default function POS() {
     // - el administrador que recupera una caja de un empleado sigue necesitando
     //   la credencial del empleado propietario del turno para no cambiar la
     //   atribución de las ventas.
+    // - un turno sin identidad utilizable (sin usuario ni trabajador ya
+    //   existente) lo desbloquea el administrador con su propia contraseña,
+    //   porque no queda credencial de empleado que verificar.
+    const sessionCredentialId = (targetSession.userId || '').trim();
+    const adminHoldsCredential =
+      currentUser?.role === 'admin' && (adminAdopted || !sessionCredentialId);
     const isAdminOwnSession =
-      currentUser?.role === 'admin' && targetSession.userId === currentUser.id;
+      currentUser?.role === 'admin' && (adminHoldsCredential || sessionCredentialId === currentUser.id);
     const isWorkerSharingSession =
       currentUser?.role !== 'admin' &&
       currentUser?.id &&
       targetSession.workingEmployeeIds?.includes(currentUser.id);
-    const credentialUserId = isWorkerSharingSession
+    const credentialUserId = isWorkerSharingSession || adminHoldsCredential
       ? currentUser!.id
       : targetSession.userId;
     const credentialUser = (users || []).find(u => u.id === credentialUserId) || targetUser;
