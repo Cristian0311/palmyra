@@ -9,7 +9,7 @@ import {
   pushSupplierToSupabase, deleteSupplierFromSupabase, pushSupplierOrderToSupabase, pushCustomerToSupabase,
   applyInventoryAdjustmentToSupabase, reconcileInventoryToSupabase,
   pushReceiptConfigToSupabase, pushStoreConfigToSupabase, deleteTransactionFromSupabase, deleteCustomerFromSupabase, callReserveNCFRangeRPC, callTransferInventoryBulkRPC,
-  deleteBankTransactionFromSupabase, clearSelectedDataFromSupabase, callOpenSessionRPCWithId, callProcessTransactionRPC, callVoidTransactionRPC, callCompleteReturnRPC, callTransferInventoryRPC, callReceiveSupplierOrderRPC, callStartInventoryAuditRPC, callSaveInventoryAuditCountRPC, callRequestInventoryAuditRecountRPC, callApproveInventoryAuditRPC, callCompleteInventoryAuditRPC, callCloseSessionRPC, pushCashSessionMetadataToSupabase, pushSalarySettlementToSupabase, hasPayrollEmployeeForSettlement, callCancelSessionRPC, callDeleteBankInternalTransferRPC, callDeleteBankTransactionRPC, callDeleteBankCardRPC, callProcessBankTransactionRPC, callUpdateCashSessionBusinessDateRPC
+  deleteBankTransactionFromSupabase, clearSelectedDataFromSupabase, callOpenSessionRPCWithId, callProcessTransactionRPC, callVoidTransactionRPC, callCompleteReturnRPC, callTransferInventoryRPC, callReceiveSupplierOrderRPC, callStartInventoryAuditRPC, callSaveInventoryAuditCountRPC, callRequestInventoryAuditRecountRPC, callApproveInventoryAuditRPC, callCompleteInventoryAuditRPC, callCloseSessionRPC, pushCashSessionMetadataToSupabase, pushSalarySettlementToSupabase, hasPayrollEmployeeForSettlement, callCancelSessionRPC, callDeleteBankInternalTransferRPC, callDeleteBankTransactionRPC, callDeleteBankCardRPC, callProcessBankTransactionRPC
 } from '../../services/supabaseSync';
 import { getSupabaseCredentials } from '../../lib/supabase';
 import { getActiveTenant } from '../../services/tenant';
@@ -422,124 +422,6 @@ export function createCashActions(set: StoreSet, get: StoreGet): any {
         console.warn('[CashSession] La actualización quedó en cola para reintento:', error);
       }
     })();
-  },
-  updateCashSessionDateCascade: async (sessionId, newDateYMD) => {
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      get().addNotification('Conecta el dispositivo a Internet para cambiar la fecha y sincronizar todos los registros relacionados.', 'warning');
-      return false;
-    }
-
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(newDateYMD || ''))) return false;
-    const [year, month, day] = newDateYMD.split('-').map(Number);
-    const candidate = new Date(year, month - 1, day);
-    if (candidate.getFullYear() !== year || candidate.getMonth() !== month - 1 || candidate.getDate() !== day) return false;
-
-    const state = get();
-    const session = (state.cashSessions || []).find(s => s.id === sessionId);
-    if (!session?.openedAt) return false;
-
-    // Keep the opening clock time in the device's local timezone, then use the
-    // exact same delta on the server and in IndexedDB-backed application state.
-    const oldOpenMs = new Date(session.openedAt).getTime();
-    if (!Number.isFinite(oldOpenMs)) return false;
-    const opened = new Date(session.openedAt);
-    opened.setFullYear(year, month - 1, day);
-    const newOpenedAt = opened.toISOString();
-    const deltaMs = new Date(newOpenedAt).getTime() - oldOpenMs;
-    if (!Number.isFinite(deltaMs)) return false;
-
-    // Include canonical remote sale IDs as well as legacy offline sales. Some older
-    // tickets have a server timestamp outside the local shift window even though
-    // the local ticket is linked to this shift; matching only by time leaves them unchanged.
-    const oldCloseTime = session.closedAt ? new Date(session.closedAt).getTime() : Infinity;
-    const linkedTransactions = (state.transactions || []).filter(tx => {
-      if (tx.deletedAt) return false;
-      if (tx.sessionId) return tx.sessionId === session.id;
-      const txTime = new Date(tx.date).getTime();
-      return tx.branchId === session.branchId && Number.isFinite(txTime) && txTime >= oldOpenMs && txTime <= oldCloseTime;
-    });
-    const remoteSaleIds = Array.from(new Set(linkedTransactions
-      .map(tx => tx.remoteId || tx.id)
-      .filter(id => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))));
-
-    // Do not call the sale-registration RPC for a date correction: it cannot
-    // update created_at for an existing sale and may only report idempotent replay.
-    const remote = await callUpdateCashSessionBusinessDateRPC(sessionId, newOpenedAt, newDateYMD, remoteSaleIds);
-    if (!remote.success) {
-      get().addNotification(remote.error || 'Supabase no confirmó el cambio de fecha. No se modificaron los datos locales.', 'error');
-      return false;
-    }
-
-    const shiftByDelta = (value: string | null | undefined): string | undefined => {
-      if (!value) return undefined;
-      const time = new Date(value).getTime();
-      return Number.isFinite(time) ? new Date(time + deltaMs).toISOString() : undefined;
-    };
-
-    const updatedSession: CashRegisterSession = {
-      ...session,
-      openedAt: newOpenedAt,
-      closedAt: shiftByDelta(session.closedAt),
-      closingDate: shiftByDelta(session.closingDate),
-      businessDate: newDateYMD,
-      movements: (session.movements || []).map(m => ({
-        ...m,
-        date: shiftByDelta(m.date) || m.date
-      }))
-    };
-
-    const affectedTxIds = new Set<string>();
-    const updatedTransactions = (state.transactions || []).map(tx => {
-      const txTime = new Date(tx.date).getTime();
-      // If a ticket already points at a different session, never steal it just
-      // because its timestamp happens to overlap this shift's range.
-      const isLinked = tx.sessionId
-        ? tx.sessionId === session.id
-        : (tx.branchId === session.branchId && Number.isFinite(txTime) && txTime >= oldOpenMs && txTime <= oldCloseTime);
-      if (!isLinked) return tx;
-      affectedTxIds.add(tx.id);
-      // La fecha de negocio corregida manda en Reportes; `date` se desplaza
-      // para conservar la coherencia con el created_at remoto del turno.
-      return { ...tx, sessionId: session.id, businessDate: newDateYMD, date: shiftByDelta(tx.date) || tx.date };
-    });
-
-    const updatedSalarySettlements = (state.salarySettlements || []).map(st =>
-      st.sessionId === session.id
-        ? { ...st, date: updatedSession.closedAt || updatedSession.openedAt }
-        : st
-    );
-    const updatedWarranties = (state.warranties || []).map(w =>
-      affectedTxIds.has(w.transactionId)
-        ? { ...w, purchaseDate: shiftByDelta(w.purchaseDate) || w.purchaseDate }
-        : w
-    );
-
-    set({
-      cashSessions: (state.cashSessions || []).map(s => s.id === sessionId ? updatedSession : s),
-      transactions: updatedTransactions,
-      salarySettlements: updatedSalarySettlements,
-      warranties: updatedWarranties
-    });
-    await flushLocalStateStorage();
-
-    // La fecha nueva debe quedar también en la metadata del turno: es el
-    // único campo remoto que Reportes de otros equipos puede leer para
-    // agrupar las ventas en el día retroactivo. Se encola como snapshot
-    // para que un fallo de red no pierda la corrección.
-    const metadataActionId = `cash-snapshot:${sessionId}`;
-    void (async () => {
-      try {
-        await enqueueOfflineItem('cash_session', { ...updatedSession, __operation: 'snapshot' }, metadataActionId);
-        const synced = await pushCashSessionMetadataToSupabase(updatedSession);
-        if (synced) removeFromOfflineQueueByAction('cash_session', metadataActionId);
-        else {
-          get().addNotification('La fecha se cambió, pero el día de negocio del turno quedó pendiente de sincronizar.', 'warning');
-        }
-      } catch (error) {
-        console.warn('[CashSession] La corrección de fecha quedó en cola para reintento:', error);
-      }
-    })();
-    return true;
   },
   joinOpenSession: (sessionId, userId, workerName) => {
     const session = get().cashSessions.find(s => s.id === sessionId);

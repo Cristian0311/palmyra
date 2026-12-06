@@ -99,7 +99,6 @@ export interface AppState {
   closeSession: (sessionId: string, closingBalances: import('../types').Payment[], workerName?: string, closingDate?: string, discrepancyDeduction?: number, sessionMeta?: Partial<CashRegisterSession>, compensationOverride?: { mode: 'fixed_product' | 'sales_percent'; percentRate: number }, businessDate?: string) => Promise<boolean>;
   updateCashSession: (id: string, updates: Partial<CashRegisterSession>) => void;
   cancelSession: (sessionId: string, reason?: string, password?: string) => Promise<boolean>;
-  updateCashSessionDateCascade: (sessionId: string, newDateYMD: string) => Promise<boolean>;
   joinOpenSession: (sessionId: string, userId: string, workerName?: string) => void;
   getCurrentSession: (branchId: string, userId: string) => CashRegisterSession | undefined;
   addInformationalSoldProductToSession: (sessionId: string, itemData: {

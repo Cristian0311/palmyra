@@ -429,31 +429,6 @@ export async function callGetCompensationSettingsRPC(){
   }catch(e:any){return errorResult(e);}
 }
 
-export async function callUpdateCashSessionBusinessDateRPC(sessionId:string, newOpenedAt:string, businessDate:string, saleIds:string[] = []) {
-  try {
-    // A shift cannot start in the future: moving opened_at ahead of now produced
-    // sessions whose closed_at ended up before opened_at (21 historical rows).
-    const openedMs = Date.parse(newOpenedAt);
-    if (!Number.isFinite(openedMs)) {
-      return { success:false as const, error:'La fecha de apertura del turno no es válida.', errorCode:'INVALID_CASH_SESSION_DATE', data:undefined };
-    }
-    if (openedMs > Date.now() + 60_000) {
-      return { success:false as const, error:'No se puede mover un turno a una fecha/hora futura.', errorCode:'FUTURE_CASH_SESSION_DATE', data:undefined };
-    }
-    const { companyId } = await getActiveTenant(true);
-    const data = await rpc('palmyra_update_cash_session_business_date_v2', {
-      p_session_id: sessionId,
-      p_company_id: companyId,
-      p_new_opened_at: newOpenedAt,
-      p_new_business_date: businessDate,
-      p_sale_ids: saleIds
-    });
-    return { success: true as const, error: undefined, errorCode: undefined, data };
-  } catch (e:any) {
-    return errorResult(e);
-  }
-}
-
 export async function callCloseSessionRPC(sessionId:string,closingBalances:any[],closedAt:string,notes:string,settlement:SalarySettlement,expectedCash?:number){
   try{
     const {companyId}=await getActiveTenant(true);

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { AlertTriangle, Calendar, Clock, Eye, EyeOff, Package, Printer, Trash2, X } from "lucide-react";
+import { AlertTriangle, Clock, Eye, EyeOff, Package, Printer, Trash2, X } from "lucide-react";
 import { cn } from "../../lib/utils";
 import type { CashRegisterSession, Currency, Transaction, User } from "../../types";
 import { CashMovementTicket } from "../cash/CashMovementTicket";
@@ -34,7 +34,6 @@ type Props = {
   onHideSession?: () => void | Promise<void>;
   onVoidSession?: () => void;
   onOpenDiscrepancy: (session: CashRegisterSession) => void;
-  onEditDate: (session: CashRegisterSession) => void;
   onPrint: (sessionId: string) => void;
   onOpenTransaction: (transaction: Transaction) => void;
 };
@@ -65,7 +64,7 @@ function havanaTime(value?: string) {
 export function ReportsSessionDetailModal({
   session, transactions, currencies, formatMoney, sessionTurnLabel,
   payrollItem, discrepancyInfo, showDiscrepancy = true, showShiftActions = true, sessionHidden = false,
-  onClose, onHideSession, onVoidSession, onOpenDiscrepancy, onEditDate, onPrint,
+  onClose, onHideSession, onVoidSession, onOpenDiscrepancy, onPrint,
   onOpenTransaction, 
 }: Props) {
   const sessionTx = useMemo(() => getCompletedTransactionsForSession(session, transactions), [session, transactions]);
@@ -342,14 +341,6 @@ export function ReportsSessionDetailModal({
               <span className="text-base font-black tabular-nums text-rose-600 dark:text-rose-400">{formatMoney(summary.total)}</span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onEditDate(session)}
-                className="inline-flex h-9 items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-3 text-[10px] font-black uppercase tracking-wider text-amber-700 hover:bg-amber-100 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-400"
-                title="Editar fecha del turno"
-              >
-                <Calendar className="h-4 w-4 shrink-0" /> Fecha
-              </button>
               <button
                 type="button"
                 onClick={() => onPrint(session.id)}

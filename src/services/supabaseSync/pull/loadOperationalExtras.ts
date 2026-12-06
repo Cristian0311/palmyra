@@ -1,5 +1,6 @@
 import { getSupabase } from '../../../lib/supabase';
 import { getActiveTenant } from '../../tenant';
+import { fetchChildRows } from './childRows';
 import type {
   ReturnItem,
   Warranty,
@@ -17,8 +18,6 @@ export type OperationalExtrasOptions = {
   sinceIso?: string;
   /** Tope de filas por consulta (nunca sin límite en la ventana). */
   limit?: number;
-  /** Tope de filas para tablas hijas (líneas/cuentas). */
-  itemsLimit?: number;
   /** Mapas ya cargados por el catálogo: evitan consultas repetidas. */
   refs?: {
     productNames?: Map<string, string>;
@@ -32,7 +31,6 @@ export async function loadReturnsWarrantiesQuotesTimePayroll(options: Operationa
   const supabase = options.client || getSupabase()!;
   const since = options.sinceIso;
   const rowLimit = Math.max(1, Math.trunc(options.limit ?? 1000));
-  const itemsLimit = Math.max(1, Math.trunc(options.itemsLimit ?? 1000));
 
   const withWindow = (query: any, column: string) => {
     let q = query;
@@ -51,28 +49,38 @@ export async function loadReturnsWarrantiesQuotesTimePayroll(options: Operationa
   for(const x of [rr,w,qs,ts,pr,aa]) if(x.error) throw x.error;
 
   const runIds = (pr.data || []).map((run:any) => run.id).filter(Boolean);
-  const pi = since
+  // Las líneas hijas se descargan completas (paginadas por id): un tope por
+  // lote dejaba devoluciones y cotizaciones sin parte de sus productos.
+  const payrollItems = since
     ? (runIds.length
-        ? await supabase.from('payroll_items').select('*').eq('company_id',tenant.companyId).in('payroll_run_id', runIds).limit(itemsLimit)
-        : { data: [], error: null })
-    : await supabase.from('payroll_items').select('*').eq('company_id',tenant.companyId);
-  if (pi.error) throw pi.error;
+        ? await fetchChildRows(supabase, 'payroll_items', 'payroll_run_id', runIds)
+        : [])
+    : await (async () => {
+        const rows: any[] = [];
+        for (let from = 0; ; from += 1000) {
+          const { data, error } = await supabase
+            .from('payroll_items')
+            .select('*')
+            .eq('company_id', tenant.companyId)
+            .order('id', { ascending: true })
+            .range(from, from + 999);
+          if (error) throw error;
+          if (!data?.length) break;
+          rows.push(...data);
+          if (data.length < 1000) break;
+        }
+        return rows;
+      })();
 
   const returnIds = (rr.data || []).map((row:any) => row.id).filter(Boolean);
   const quoteIds = (qs.data || []).map((row:any) => row.id).filter(Boolean);
   const auditIds = (aa.data || []).map((row:any) => row.id).filter(Boolean);
   const [ri,qi,ai] = await Promise.all([
-    returnIds.length
-      ? supabase.from('sales_return_items').select('*').in('return_id', returnIds).limit(itemsLimit)
-      : Promise.resolve({ data: [], error: null }),
-    quoteIds.length
-      ? supabase.from('quote_items').select('*').in('quote_id', quoteIds).limit(itemsLimit)
-      : Promise.resolve({ data: [], error: null }),
-    auditIds.length
-      ? supabase.from('inventory_audit_items').select('*').in('audit_id', auditIds).limit(itemsLimit)
-      : Promise.resolve({ data: [], error: null }),
+    fetchChildRows(supabase, 'sales_return_items', 'return_id', returnIds),
+    fetchChildRows(supabase, 'quote_items', 'quote_id', quoteIds),
+    fetchChildRows(supabase, 'inventory_audit_items', 'audit_id', auditIds),
   ]);
-  for(const x of [ri,qi,ai]) if(x.error) throw x.error;
+  const pi = payrollItems;
 
   const pMap = options.refs?.productNames || await (async () => {
     const productRes = await supabase.from('products').select('id,name').eq('company_id',tenant.companyId);
@@ -91,7 +99,7 @@ export async function loadReturnsWarrantiesQuotesTimePayroll(options: Operationa
   })();
 
   const returns:ReturnItem[]=[];
-  for(const r of rr.data||[]) for(const item of (ri.data||[]).filter((x:any)=>x.return_id===r.id)){
+  for(const r of rr.data||[]) for(const item of ri.filter((x:any)=>x.return_id===r.id)){
     returns.push({
       id:item.id,
       serverReturnId:r.id,
@@ -136,7 +144,7 @@ export async function loadReturnsWarrantiesQuotesTimePayroll(options: Operationa
     total:Number(x.total)||0,
     status:x.status==='converted'?'converted':x.status==='expired'?'expired':'pending',
     notes:x.notes||'',
-    items:(qi.data||[]).filter((it:any)=>it.quote_id===x.id).map((it:any)=>({
+    items:qi.filter((it:any)=>it.quote_id===x.id).map((it:any)=>({
       id:it.id,
       product:{
         id:it.product_id,
@@ -163,7 +171,7 @@ export async function loadReturnsWarrantiesQuotesTimePayroll(options: Operationa
     notes:x.notes||undefined
   }));
 
-  const salarySettlements:SalarySettlement[]=(pi.data||[]).map((x:any)=>({
+  const salarySettlements:SalarySettlement[]=pi.map((x:any)=>({
     id:x.id,
     userId:x.employee_id,
     userName:eMap.get(x.employee_id)||'Empleado',
@@ -197,7 +205,7 @@ export async function loadReturnsWarrantiesQuotesTimePayroll(options: Operationa
     reviewedAt:x.reviewed_at||undefined,
     adjustmentPostedAt:reviewStatusFor(String(x.status||''))==='approved'?(x.reviewed_at||undefined):undefined,
     notes:x.notes||'',
-    items:(ai.data||[]).filter((it:any)=>it.audit_id===x.id).map((it:any)=>({
+    items:ai.filter((it:any)=>it.audit_id===x.id).map((it:any)=>({
       productId:it.product_id,
       productName:pMap.get(it.product_id)||'Producto',
       variantLabel:it.variant_label||undefined,

@@ -12,6 +12,7 @@ import { loadSaaSContext } from '../saas';
 import { recordRequest } from '../requestBudget';
 import { loadReturnsWarrantiesQuotesTimePayroll } from './pull/loadOperationalExtras';
 import { mapBranch, mapProduct, mapUser, normalizeSaleItem } from './pull/mappers';
+import { fetchChildRows } from './pull/childRows';
 import { selectOperationalWarehouseRows } from '../../lib/teamWarehouses';
 import { normalizeTransferStatus } from '../localDb/repositories';
 
@@ -33,8 +34,20 @@ export const BOOTSTRAP_CUSTOMERS_LIMIT = 2000;
  * almacenes supera las 1000 filas y necesita 2-3 consultas por tabla.
  */
 export const BOOTSTRAP_REQUEST_BUDGET = 34;
-/** Filas máximas de líneas/pagos por consulta de ventana. */
-export const BOOTSTRAP_SALE_CHILD_ROWS = 1000;
+/**
+ * Tablas hijas del arranque. Se paginan hasta agotar sus filas: su volumen lo
+ * fija la selección padre (300 ventas / 200 extras), no el historial, y un
+ * tope global por lote recortaba tickets con el total intacto pero sin líneas.
+ * Por eso tampoco consumen el presupuesto de la ventana.
+ */
+const BOOTSTRAP_CHILD_TABLES = new Set([
+  'sale_items',
+  'payments',
+  'sales_return_items',
+  'quote_items',
+  'inventory_audit_items',
+  'payroll_items',
+]);
 
 export const HISTORY_PAGE_DEFAULT_LIMIT = 100;
 export const HISTORY_PAGE_MAX_LIMIT = 200;
@@ -81,7 +94,7 @@ type QueryPhase = 'catalog' | 'window';
 
 function countResult(metrics: CloudPullMetrics, table: string, phase: QueryPhase, data: unknown) {
   metrics.requests += 1;
-  if (phase === 'window') metrics.windowRequests += 1;
+  if (phase === 'window' && !BOOTSTRAP_CHILD_TABLES.has(table)) metrics.windowRequests += 1;
   metrics.tables[table] = (metrics.tables[table] || 0) + 1;
   if (Array.isArray(data)) metrics.rows += data.length;
   else if (data) metrics.rows += 1;
@@ -97,7 +110,7 @@ function wrapQueryBuilder(builder: any, table: string, metrics: CloudPullMetrics
       const value = Reflect.get(target, prop);
       if (prop === 'then') {
         return (onFulfilled?: any, onRejected?: any) => {
-          if (phase === 'window' && metrics.windowRequests >= BOOTSTRAP_REQUEST_BUDGET) {
+          if (phase === 'window' && !BOOTSTRAP_CHILD_TABLES.has(table) && metrics.windowRequests >= BOOTSTRAP_REQUEST_BUDGET) {
             // Presupuesto agotado: se corta la consulta en lugar de gastar red.
             // Se devuelve ERROR (no vacío) para que la sección se marque fallida
             // y la caché local de esa sección no se sobrescriba con [].
@@ -579,8 +592,6 @@ type SalesOptions = {
   /** Keyset: solo ventas anteriores a esta fecha (historial bajo demanda). */
   beforeIso?: string | null;
   refs?: SaleRefs;
-  /** Máximo de líneas/pagos por lote; una sola consulta por tabla. */
-  childRowCap?: number;
 };
 
 // Referencias compartidas: sin ellas se consultan una vez por bloque.
@@ -654,35 +665,15 @@ async function loadSales(branchId?: string, limit = 500, cashSessionIds?: string
   const paymentRows: any[] = [];
   for (let i = 0; i < ids.length; i += 400) {
     const batch = ids.slice(i, i + 400);
-    // A batch can still contain >1,000 sale lines/payments. Paginate child
-    // tables too or a ticket with many items can be silently truncated by the
-    // PostgREST row cap even though the parent sales were loaded successfully.
-    if (options.childRowCap) {
-      const cap = Math.max(1, Math.trunc(options.childRowCap));
-      const [itemsRes, paymentsRes] = await Promise.all([
-        supabase.from('sale_items').select('*').in('sale_id',batch).order('id',{ascending:true}).limit(cap),
-        supabase.from('payments').select('*').in('sale_id',batch).order('id',{ascending:true}).limit(cap),
-      ]);
-      if (itemsRes.error) throw itemsRes.error;
-      if (paymentsRes.error) throw paymentsRes.error;
-      itemRows.push(...(itemsRes.data || []));
-      paymentRows.push(...(paymentsRes.data || []));
-      continue;
-    }
-    for (let from = 0; ; from += 500) {
-      const {data,error}=await supabase.from('sale_items').select('*').in('sale_id',batch).order('id',{ascending:true}).range(from,from+499);
-      if(error) throw error;
-      if(!data?.length) break;
-      itemRows.push(...data);
-      if(data.length<500) break;
-    }
-    for (let from = 0; ; from += 500) {
-      const {data,error}=await supabase.from('payments').select('*').in('sale_id',batch).order('id',{ascending:true}).range(from,from+499);
-      if(error) throw error;
-      if(!data?.length) break;
-      paymentRows.push(...data);
-      if(data.length<500) break;
-    }
+    // Un lote puede contener más líneas/pagos que el tope de una página
+    // PostgREST. Se paginan SIEMPRE: un `limit` global por lote recortaba los
+    // tickets en silencio (total correcto, detalle con 6 de 40 líneas).
+    const [batchItems, batchPayments] = await Promise.all([
+      fetchChildRows(supabase, 'sale_items', 'sale_id', batch),
+      fetchChildRows(supabase, 'payments', 'sale_id', batch),
+    ]);
+    itemRows.push(...batchItems);
+    paymentRows.push(...batchPayments);
   }
 
   const itemsBySale = new Map<string, any[]>();
@@ -1449,7 +1440,6 @@ export async function loadBootstrapData(options: BootstrapOptions = {}): Promise
           employeeNames: refs.employeeNames,
           defaultCurrencyCode: refs.defaultCurrencyCode,
         },
-        childRowCap: BOOTSTRAP_SALE_CHILD_ROWS,
       }), []),
     runBootstrapSection<CashRegisterSession[]>('cashSessions', 'Turnos de caja', () =>
       loadCashSessions(options.branchId, {
@@ -1488,7 +1478,6 @@ export async function loadBootstrapData(options: BootstrapOptions = {}): Promise
         tenant,
         sinceIso,
         limit: BOOTSTRAP_EXTRAS_LIMIT,
-        itemsLimit: BOOTSTRAP_SALE_CHILD_ROWS,
         refs: {
           productNames: productNameMap(),
           customerNames: new Map(customers.map((c:any) => [String(c.id), String(c.name)])),

@@ -55,6 +55,7 @@ const CATALOG_TABLES = new Set([
   'currencies', 'exchange_rates', 'product_prices', 'compensation_settings', 'company_settings',
 ]);
 const HISTORY_TABLES = new Set(['sales', 'sale_items', 'payments', 'cash_sessions', 'cash_movements', 'transfers', 'purchase_orders']);
+const CHILD_TABLES = new Set(['sale_items', 'payments', 'sales_return_items', 'quote_items', 'inventory_audit_items', 'payroll_items']);
 
 type Capture = {
   table: string;
@@ -111,7 +112,7 @@ function isoAgo(days: number): string {
   return new Date(NOW_MS - days * DAY_MS).toISOString();
 }
 
-function buildDb(salesCount: number): Record<string, any[]> {
+function buildDb(salesCount: number, itemsPerSale = 0): Record<string, any[]> {
   const db: Record<string, any[]> = {
     warehouses: [{ id: 'wh-1', company_id: COMPANY, name: 'Centro', active: true, created_at: isoAgo(300) }],
     categories: [{ id: 'cat-1', company_id: COMPANY, name: 'General', active: true, created_at: isoAgo(300) }],
@@ -144,8 +145,24 @@ function buildDb(salesCount: number): Record<string, any[]> {
       employee_id: 'emp-1',
       cash_session_id: 'sess-closed',
     })),
-    sale_items: [],
-    payments: [],
+    sale_items: Array.from({ length: salesCount * itemsPerSale }, (_, k) => {
+      const saleIndex = Math.floor(k / itemsPerSale);
+      return {
+        id: `item-${String(saleIndex).padStart(4, '0')}-${String(k % itemsPerSale).padStart(2, '0')}`,
+        sale_id: `sale-${saleIndex}`,
+        product_id: 'prod-1',
+        quantity: 1,
+        unit_price: 10,
+        line_total: 10,
+      };
+    }),
+    payments: Array.from({ length: salesCount }, (_, i) => ({
+      id: `pay-${String(i).padStart(4, '0')}`,
+      sale_id: `sale-${i}`,
+      method: 'cash',
+      amount: 10 + i,
+      currency_code: 'USD',
+    })),
     cash_sessions: [
       // Abierto hace 200 días: fuera de ventana pero imprescindible.
       { id: 'sess-open-old', company_id: COMPANY, status: 'open', opened_at: isoAgo(200), cash_register_id: 'reg-1', opening_amount: 100, turn_number: 7, employee_id: 'emp-1' },
@@ -186,8 +203,8 @@ function buildDb(salesCount: number): Record<string, any[]> {
   return db;
 }
 
-function makeSupabase(options: { salesCount?: number; fail?: boolean } = {}) {
-  const db = buildDb(options.salesCount ?? 900);
+function makeSupabase(options: { salesCount?: number; fail?: boolean; itemsPerSale?: number } = {}) {
+  const db = buildDb(options.salesCount ?? 900, options.itemsPerSale ?? 0);
   const requests: Capture[] = [];
   let calls = 0;
 
@@ -305,7 +322,10 @@ test('bootstrap: presupuesto acotado, ventas limitadas y sesiones abiertas', asy
   const catalogRequests = fake.requests.filter(r => CATALOG_TABLES.has(r.table)).length;
   assert.equal(catalogRequests, 14);
   assert.equal(metrics.requests, fake.requests.length);
-  assert.equal(metrics.windowRequests, fake.requests.length - catalogRequests);
+  // Las tablas hijas se pagan aparte del presupuesto de la ventana: se
+  // descargan completas para que ningún ticket llegue recortado.
+  const childRequests = fake.requests.filter(r => CHILD_TABLES.has(r.table)).length;
+  assert.equal(metrics.windowRequests, fake.requests.length - catalogRequests - childRequests);
   assert.ok(metrics.rows > 0);
 
   // Ventana de 90 días explícita en ventas.
@@ -336,6 +356,23 @@ test('bootstrap: presupuesto acotado, ventas limitadas y sesiones abiertas', asy
   assert.ok(operations.has('tr-old-pending'));
   assert.ok(operations.has('tr-recent-done'));
   assert.ok(!operations.has('tr-old-done'));
+});
+
+test('arranque: cada ticket llega con TODAS sus líneas aunque superen el tope PostgREST', async () => {
+  // 300 ventas × 7 líneas = 2,100 líneas > 1,000. Un tope global por lote
+  // devolvía solo las primeras 1,000: tickets con el total intacto pero con
+  // el detalle recortado (el incidente de MARE: "solo aparecen 6 productos").
+  const fake = makeSupabase({ salesCount: 300, itemsPerSale: 7 });
+  const { data } = await loadBootstrapData({ supabase: fake.client, tenant: TENANT, now: NOW, includeSaasUser: false });
+
+  assert.equal(data.transactions.length, BOOTSTRAP_SALES_LIMIT);
+  const incomplete = data.transactions.filter((tx: any) => tx.items.length !== 7);
+  assert.deepEqual(incomplete.map((tx: any) => `${tx.id}:${tx.items.length}`), []);
+  assert.ok(data.transactions.every((tx: any) => tx.payments.length === 1), 'los pagos también llegan completos');
+
+  const itemQueries = fake.requests.filter(r => r.table === 'sale_items');
+  assert.ok(itemQueries.every(r => r.range != null), 'las líneas se paginan por rango, nunca con un tope global');
+  assert.ok(itemQueries.length >= 3, `se esperaban ≥3 páginas de líneas, hubo ${itemQueries.length}`);
 });
 
 test('historial: keyset por created_at, sin solape y se detiene al vaciar', async () => {

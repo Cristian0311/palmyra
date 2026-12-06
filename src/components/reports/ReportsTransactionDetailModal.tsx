@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
-import { CalendarDays, EyeOff, Printer, Trash2, TrendingUp, X } from "lucide-react";
+import { EyeOff, Printer, Trash2, TrendingUp, X } from "lucide-react";
 import { ticketDisplay } from "../../lib/documentCodes";
 import { saleBusinessDateYMD } from "../../modules/reports/utils/reportDateFilter";
 import { formatBusinessDateLabel } from "../../utils/dateUtils";
@@ -17,7 +17,6 @@ type Props = {
   onPrintShiftTicket: (sessionId: string) => void;
   onVoidTransaction: (transaction: Transaction) => void | Promise<void>;
   onHideTransaction: (transaction: Transaction) => void | Promise<void>;
-  onEditDate: (transaction: Transaction) => void;
 };
 
 export function ReportsTransactionDetailModal({
@@ -31,7 +30,6 @@ export function ReportsTransactionDetailModal({
   onPrintShiftTicket,
   onVoidTransaction,
   onHideTransaction,
-  onEditDate,
 }: Props) {
   useEffect(() => {
     if (!transaction) return;
@@ -246,14 +244,6 @@ export function ReportsTransactionDetailModal({
                 className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-3 text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-white shadow-md transition-all hover:shadow-lg"
               >
                 <Printer className="h-4 w-4 shrink-0" aria-hidden="true" /> Imprimir
-              </button>
-              <button
-                type="button"
-                onClick={() => onEditDate(transaction)}
-                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-amber-700 transition-all hover:bg-amber-100 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300"
-                title="Cambiar la fecha de esta venta y del turno asociado"
-              >
-                <CalendarDays className="h-4 w-4 shrink-0" aria-hidden="true" /> Editar fecha
               </button>
               <button
                 type="button"

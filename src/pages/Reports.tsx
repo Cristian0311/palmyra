@@ -3,11 +3,11 @@ import { useShallow } from 'zustand/react/shallow';
 import React, { Suspense, useCallback, useState, useMemo, useRef, useEffect } from "react";
 import { lazyWithRetry } from '../lib/lazyChunk';
 import { 
-  TrendingUp, DollarSign, Calendar, Calculator, Package, User, Users, Eye, EyeOff,
-  X, ArrowDownRight, ArrowUpRight, ArrowLeftRight, ArrowRight, History, Download, Printer, CheckCircle2, 
+  TrendingUp, DollarSign, Calculator, Package, User, Users, Eye, EyeOff,
+  ArrowDownRight, ArrowUpRight, ArrowLeftRight, ArrowRight, History, Download, Printer, CheckCircle2, 
   Clock, AlertCircle, AlertTriangle, FileSpreadsheet, ChevronDown, Check, Search,
   BarChart3, Brain, ListChecks, ShieldAlert, Loader2, Trash2,
-  HelpCircle, Edit3, Save, FileText, CheckCircle, ArrowRightLeft
+  HelpCircle, Edit3, FileText, CheckCircle, ArrowRightLeft
 } from "lucide-react";
 import { useStore } from "../store/useStore";
 import { Transaction, Product, CashRegisterSession, CashMovement } from "../types";
@@ -27,7 +27,6 @@ import { ReportsStatBubbles } from "../components/reports/ReportsStatBubbles";
 import { getLocalDateYMD } from "../utils/dateUtils";
 import { matchesReportDateFilter } from '../modules/reports/utils/reportDateFilter';
 import { findSessionEmployeeUser } from '../services/employeeCompensation';
-import { flushLocalStateStorage } from "../services/localStateStorage";
 import { useReportsContext } from "../modules/reports/useReportsContext";
 import { useReportsPayroll } from "../modules/reports/useReportsPayroll";
 import { useReportsSessions } from "../modules/reports/useReportsSessions";
@@ -97,7 +96,6 @@ export default function Reports() {
     transactions: state.transactions,
     transfers: state.transfers,
     updateCashSession: state.updateCashSession,
-    updateCashSessionDateCascade: state.updateCashSessionDateCascade,
     updateSalarySettlement: state.updateSalarySettlement,
     users: state.users,
     warranties: state.warranties,
@@ -173,22 +171,6 @@ export default function Reports() {
   const updateSalarySettlement = store.updateSalarySettlement;
   const updateCashSession = store.updateCashSession;
   const receiptConfig = store.receiptConfig;
-  const handleEditTransactionDate = (transaction: import('../types').Transaction) => {
-    const session = transaction.sessionId
-      ? cashSessions.find(candidate => candidate.id === transaction.sessionId)
-      : undefined;
-    if (!session) {
-      addNotification('Esta venta no tiene un turno de caja vinculado; no se puede mover su fecha de forma segura desde el detalle.', 'warning');
-      return;
-    }
-    if (!navigator.onLine) {
-      addNotification('Conecta el dispositivo a Internet para cambiar la fecha y sincronizar el turno y sus ventas relacionadas.', 'warning');
-      return;
-    }
-    setSelectedDirectTxModal(null);
-    setEditingSessionDateId(session.id);
-    setNewSessionDate(getLocalDateYMD(session.openedAt));
-  };
 
   const handleHideTransactionFromDetail = async (transaction: import('../types').Transaction) => {
     await hideTransactionReport(transaction);
@@ -283,24 +265,19 @@ export default function Reports() {
     date: string;
     session: CashRegisterSession;
   } | null>(null);
-  const [editingSessionDateId, setEditingSessionDateId] = useState<string | null>(null);
-  const [newSessionDate, setNewSessionDate] = useState<string>("");
-  const [isUpdatingSessionDate, setIsUpdatingSessionDate] = useState(false);
 
-  // Escape closes the page-level confirmation and edit modals when they are not busy.
+  // Escape closes the page-level confirmation modal when it is not busy.
   useEffect(() => {
-    if (!shiftVoidTarget && !editingSessionDateId) return;
+    if (!shiftVoidTarget) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (shiftVoidTarget && !isVoidingShift) {
         setShiftVoidTarget(null);
-      } else if (editingSessionDateId && !isUpdatingSessionDate) {
-        setEditingSessionDateId(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [shiftVoidTarget, editingSessionDateId, isVoidingShift, isUpdatingSessionDate]);
+  }, [shiftVoidTarget, isVoidingShift]);
 
   const {
     categoryData,
@@ -688,45 +665,6 @@ export default function Reports() {
     expandedSessionTickets.every(tx => hiddenReportIds.includes(tx.id));
   const shiftActionsAvailable = sessionDetailOrigin !== 'payroll';
 
-  const handleSaveSessionDate = useCallback(async () => {
-    if (!editingSessionDateId || !/^\d{4}-\d{2}-\d{2}$/.test(newSessionDate)) {
-      addNotification('Selecciona una fecha válida para el turno.', 'warning');
-      return;
-    }
-
-    const [year, month, day] = newSessionDate.split('-').map(Number);
-    const candidate = new Date(year, month - 1, day);
-    if (candidate.getFullYear() !== year || candidate.getMonth() !== month - 1 || candidate.getDate() !== day) {
-      addNotification('La fecha seleccionada no es válida.', 'warning');
-      return;
-    }
-
-    // La actualización en cascada todavía no dispone de una operación durable
-    // de cola para sincronizar todos los registros relacionados sin conexión.
-    // Bloquear el guardado offline evita aparentar una sincronización que no existe.
-    if (!navigator.onLine) {
-      addNotification('Para cambiar la fecha del turno y sincronizar sus ventas relacionadas, conecta el dispositivo a Internet antes de guardar.', 'warning');
-      return;
-    }
-
-    setIsUpdatingSessionDate(true);
-    try {
-      const updated = await store.updateCashSessionDateCascade(editingSessionDateId, newSessionDate);
-      if (!updated) {
-        addNotification('No se pudo actualizar la fecha del turno. Comprueba que el turno siga existiendo.', 'error');
-        return;
-      }
-      await flushLocalStateStorage();
-      addNotification('Fecha del turno actualizada.', 'success');
-      setEditingSessionDateId(null);
-      setNewSessionDate('');
-    } catch (error) {
-      addNotification(error instanceof Error ? error.message : 'Error al actualizar la fecha del turno.', 'error');
-    } finally {
-      setIsUpdatingSessionDate(false);
-    }
-  }, [editingSessionDateId, newSessionDate, addNotification, store.updateCashSessionDateCascade]);
-
   const handleToggleSessionVisibility = async () => {
     if (!expandedSessionRecord || isTogglingShiftVisibility) return;
     setIsTogglingShiftVisibility(true);
@@ -1091,17 +1029,6 @@ export default function Reports() {
                           <Printer size={15} aria-hidden="true" />
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingSessionDateId(session.id);
-                          setNewSessionDate(getLocalDateYMD(session.openedAt));
-                        }}
-                        aria-label="Editar fecha del turno"
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-base bg-secondary text-amber-700 transition-colors hover:bg-subtle dark:text-amber-400"
-                      >
-                        <Calendar size={15} aria-hidden="true" />
-                      </button>
                     </div>
                   </li>
                 );
@@ -1741,7 +1668,6 @@ export default function Reports() {
         onPrintShiftTicket={handlePrintShiftTicket}
         onVoidTransaction={handleVoidTransaction}
         onHideTransaction={handleHideTransactionFromDetail}
-        onEditDate={handleEditTransactionDate}
       />
 
       {/* Modal: Detalle de Transferencia entre Sucursales */}
@@ -1855,10 +1781,6 @@ export default function Reports() {
             setExpandedSession(null);
             setSelectedDiscrepancyDetailSession(session);
           }}
-          onEditDate={session => {
-            setEditingSessionDateId(session.id);
-            setNewSessionDate(getLocalDateYMD(session.openedAt));
-          }}
           onPrint={sessionId => void handlePrintShiftTicket(sessionId)}
           onOpenTransaction={setSelectedDirectTxModal}
         />
@@ -1883,42 +1805,6 @@ export default function Reports() {
         <Suspense fallback={null}>
           <ReportsPrintableSession {...{ formatMoney, getProductName, printBranch, printPayrollItem, printSession, products, sessionTurnMap, transactions, users }} />
         </Suspense>
-      )}
-
-
-      {/* Modal: Editar fecha del turno */}
-      {editingSessionDateId && (
-        <div className="palmyra-overlay z-[var(--z-modal)] flex items-center justify-center p-4" role="presentation" onMouseDown={(event) => {
-          if (event.target === event.currentTarget && !isUpdatingSessionDate) setEditingSessionDateId(null);
-        }}>
-          <section className="palmyra-modal-panel palmyra-mobile-modal w-full max-w-md p-5" role="dialog" aria-modal="true" aria-labelledby="edit-session-date-title">
-            <div className="mb-4 flex items-start justify-between gap-3">
-              <div>
-                <h3 id="edit-session-date-title" className="text-sm font-black text-primary">Editar fecha del turno</h3>
-                <p className="mt-1 text-xs text-muted">Se ajustará la fecha del turno y de los registros relacionados que gestione la actualización en cascada.</p>
-              </div>
-              <button type="button" onClick={() => setEditingSessionDateId(null)} disabled={isUpdatingSessionDate} className="rounded-lg p-2 text-muted hover:bg-subtle disabled:opacity-50" aria-label="Cerrar">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <label htmlFor="reports-session-date" className="mb-1 block text-xs font-bold text-primary">Nueva fecha</label>
-            <input
-              id="reports-session-date"
-              type="date"
-              value={newSessionDate}
-              onChange={(event) => setNewSessionDate(event.target.value)}
-              disabled={isUpdatingSessionDate}
-              className="w-full rounded-xl border border-base bg-primary px-3 py-2 text-sm text-primary"
-            />
-            <div className="mt-5 flex justify-end gap-2">
-              <button type="button" onClick={() => setEditingSessionDateId(null)} disabled={isUpdatingSessionDate} className="rounded-xl border border-base px-4 py-2 text-xs font-bold text-secondary disabled:opacity-50">Cancelar</button>
-              <button type="button" onClick={() => void handleSaveSessionDate()} disabled={isUpdatingSessionDate || !newSessionDate} className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-4 py-2 text-xs font-black text-white disabled:opacity-50">
-                {isUpdatingSessionDate ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                {isUpdatingSessionDate ? 'Guardando…' : 'Guardar fecha'}
-              </button>
-            </div>
-          </section>
-        </div>
       )}
     </div>
   );

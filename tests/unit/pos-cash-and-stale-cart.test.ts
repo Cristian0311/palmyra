@@ -94,7 +94,9 @@ test('full synchronization does not silently cap sales, inventory transfers, or 
   assert.match(pull, /loadSales\(undefined,0\)/, 'full snapshots must request all sale pages');
   assert.match(pull, /from\('transfers'\)[\s\S]*?\.range\(from,from\+pageSize-1\)/, 'transfer parents should be paginated rather than capped at 500');
   assert.match(pull, /from\('bank_transactions'\)[\s\S]*?\.range\(from,from\+pageSize-1\)/, 'bank ledger should be paginated rather than capped at 1,000');
-  assert.match(pull, /from\('sale_items'\)[\s\S]*?\.range\(from,from\+499\)/, 'sale item rows should be paginated');
+  assert.match(pull, /fetchChildRows\(supabase, 'sale_items', 'sale_id', batch\)/, 'sale item rows must go through the paginated child fetch');
+  const childRows = readFileSync('src/services/supabaseSync/pull/childRows.ts', 'utf8');
+  assert.match(childRows, /\.range\(from, from \+ CHILD_ROWS_PAGE_SIZE - 1\)/, 'child rows should be paginated by range');
 });
 
 
