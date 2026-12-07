@@ -1,3 +1,5 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+
 import { getSupabase } from '../lib/supabase';
 import { getCachedSaaSContext } from './offlineAuthContext';
 import { getPalmyraLocalScope } from './localScope';
@@ -10,6 +12,22 @@ export interface ActiveTenant {
 }
 
 let cached: ActiveTenant | null = null;
+// Arranque, POS, reportes y pagos piden el tenant a la vez. Una sola
+// verificación en vuelo evita ráfagas de getUser/renovación que, en móviles,
+// pueden consumir el refresh token y tumbar una sesión por lo demás válida.
+let inFlight: Promise<ActiveTenant> | null = null;
+let clientOverride: SupabaseClient | null | undefined;
+
+function tenantClient(): SupabaseClient | null {
+  return clientOverride === undefined ? getSupabase() : clientOverride;
+}
+
+/** Solo pruebas unitarias: inyecta un cliente falso y limpia el tenant memorizado. */
+export function setActiveTenantClientForTests(client: SupabaseClient | null): void {
+  clientOverride = client;
+  cached = null;
+  inFlight = null;
+}
 
 function readCachedTenant(expectedUserId?: string | null): ActiveTenant | null {
   const scope = getPalmyraLocalScope();
@@ -27,10 +45,30 @@ function readCachedTenant(expectedUserId?: string | null): ActiveTenant | null {
 
 export function clearActiveTenant() {
   cached = null;
+  inFlight = null;
 }
 
-export async function getActiveTenant(forceRefresh = false): Promise<ActiveTenant> {
-  const supabase = getSupabase();
+/**
+ * 429/5xx de la API de Auth significan servidor saturado o reiniciando, no una
+ * credencial inválida. Se tratan aparte para no confundirlos con un cierre de
+ * sesión real.
+ */
+function isAuthServerUnavailable(error: unknown): boolean {
+  if (!error) return false;
+  const value = error as { status?: unknown; statusCode?: unknown; code?: unknown };
+  const status = Number(value.status ?? value.statusCode ?? 0);
+  const code = Number(value.code ?? 0);
+  return (
+    isTransientNetworkError(error) ||
+    status === 429 ||
+    (status >= 500 && status < 600) ||
+    code === 429 ||
+    (code >= 500 && code < 600)
+  );
+}
+
+async function resolveActiveTenant(forceRefresh: boolean): Promise<ActiveTenant> {
+  const supabase = tenantClient();
   if (!supabase) {
     const localTenant = readCachedTenant();
     if ((isBrowserOffline() || getPalmyraLocalScope()?.offlineSession === true) && localTenant) return (cached = localTenant);
@@ -47,6 +85,30 @@ export async function getActiveTenant(forceRefresh = false): Promise<ActiveTenan
     authRequestError = error;
   }
 
+  if (!authUserId) {
+    // getUser() valida el token contra el servidor. En un móvil que estuvo
+    // suspendido horas el access token puede estar caducado aunque la sesión
+    // guardada siga siendo renovable: getSession() dispara la renovación y
+    // luego reintentamos la validación antes de declarar que falta la sesión.
+    let sessionUserId: string | null = null;
+    try {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError && !authRequestError) authRequestError = sessionError;
+      sessionUserId = sessionData.session?.user?.id || null;
+    } catch (sessionError) {
+      if (!authRequestError) authRequestError = sessionError;
+    }
+    if (sessionUserId) {
+      try {
+        const { data: retryData, error: retryError } = await supabase.auth.getUser();
+        if (!retryError && retryData.user) authUserId = retryData.user.id;
+        else if (retryError) authRequestError = retryError;
+      } catch (retryError) {
+        authRequestError = retryError;
+      }
+    }
+  }
+
   if (!authUserId && (isBrowserOffline() || getPalmyraLocalScope()?.offlineSession === true || isTransientNetworkError(authRequestError))) {
     // Offline: usar exclusivamente la empresa/usuario que figura como alcance
     // activo. Nunca elegir "la caché más reciente" entre varias empresas.
@@ -54,7 +116,18 @@ export async function getActiveTenant(forceRefresh = false): Promise<ActiveTenan
     if (localTenant) return (cached = localTenant);
   }
 
-  if (!authUserId) throw new Error('Debes iniciar sesión para acceder a la empresa.');
+  if (!authUserId) {
+    // Continuidad local: si el arranque ya validó este equipo (alcance
+    // empresa+usuario con contexto cacheado), una validación remota fallida no
+    // debe bloquear caja ni reportes con un "inicia sesión" que no corresponde.
+    // Las escrituras seguirán fallando/encolándose hasta que la sesión vuelva.
+    const localTenant = readCachedTenant();
+    if (localTenant) {
+      console.warn('[PALMYRA] No se pudo validar la sesión cloud; se mantiene el alcance local verificado.', authRequestError);
+      return (cached = localTenant);
+    }
+    throw new Error('Debes iniciar sesión para acceder a la empresa.');
+  }
 
   // El tenant cacheado es global al módulo. Nunca reutilizarlo si la sesión de
   // Supabase cambió (por ejemplo, al entrar con una cuenta de empleado).
@@ -68,7 +141,7 @@ export async function getActiveTenant(forceRefresh = false): Promise<ActiveTenan
     .eq('id', authDataUserId)
     .maybeSingle();
   if (profileError) {
-    if (isBrowserOffline() || getPalmyraLocalScope()?.offlineSession === true || isTransientNetworkError(profileError)) {
+    if (isBrowserOffline() || getPalmyraLocalScope()?.offlineSession === true || isAuthServerUnavailable(profileError)) {
       const localTenant = readCachedTenant(authDataUserId);
       if (localTenant) return (cached = localTenant);
     }
@@ -86,7 +159,7 @@ export async function getActiveTenant(forceRefresh = false): Promise<ActiveTenan
       .limit(1)
       .maybeSingle();
     if (membershipError) {
-      if (isBrowserOffline() || getPalmyraLocalScope()?.offlineSession === true || isTransientNetworkError(membershipError)) {
+      if (isBrowserOffline() || getPalmyraLocalScope()?.offlineSession === true || isAuthServerUnavailable(membershipError)) {
         const localTenant = readCachedTenant(authDataUserId);
         if (localTenant) return (cached = localTenant);
       }
@@ -103,7 +176,7 @@ export async function getActiveTenant(forceRefresh = false): Promise<ActiveTenan
     .eq('id', companyId)
     .maybeSingle();
   if (companyError) {
-    if (isBrowserOffline() || getPalmyraLocalScope()?.offlineSession === true || isTransientNetworkError(companyError)) {
+    if (isBrowserOffline() || getPalmyraLocalScope()?.offlineSession === true || isAuthServerUnavailable(companyError)) {
       const localTenant = readCachedTenant(authDataUserId);
       if (localTenant) return (cached = localTenant);
     }
@@ -117,6 +190,17 @@ export async function getActiveTenant(forceRefresh = false): Promise<ActiveTenan
     defaultCurrencyCode: company.default_currency_code || 'USD'
   };
   return cached;
+}
+
+export async function getActiveTenant(forceRefresh = false): Promise<ActiveTenant> {
+  if (inFlight) return inFlight;
+  const run = resolveActiveTenant(forceRefresh);
+  inFlight = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlight === run) inFlight = null;
+  }
 }
 
 export async function getEmployeeForIdentity(identityId?: string | null) {
