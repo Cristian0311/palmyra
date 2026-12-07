@@ -179,7 +179,6 @@ declare
   v_alias_payments bigint := 0;
   v_deleted_items bigint := 0;
   v_deleted_payments bigint := 0;
-  v_subtotals bigint := 0;
 begin
   -- B.1 lineas: cadena eco -> eco -> ... -> fila no derivada (la que sobrevive).
   with recursive rows as (
@@ -338,23 +337,12 @@ begin
   where p.id = d.alias_id;
   get diagnostics v_deleted_payments = row_count;
 
-  -- B.4 `sales.subtotal` acompana a las lineas sanadas. Es informativo; `total` no se toca.
-  with lineas as (
-    select si.sale_id, sum(si.line_total) as sum_total
-    from public.sale_items si
-    group by si.sale_id
-  )
-  update public.sales s
-  set subtotal = round(l.sum_total)
-  from lineas l
-  where s.id = l.sale_id
-    and s.subtotal is not null
-    and abs(s.subtotal - l.sum_total) > 0.01
-    and lower(coalesce(nullif(s.currency_code, ''), 'CUP')) in ('cup', 'mn');
-  get diagnostics v_subtotals = row_count;
+  -- B.4 (omitido): `sales` en la nube no tiene columna `subtotal`; el único
+  -- total del ticket es `total`, que nunca se toca. La contabilidad de líneas
+  -- se verifica abajo contra la suma de las líneas que sobreviven.
 
-  raise notice 'reconcile_sale_totals: alias lineas=%, lineas borradas=%, alias pagos=%, pagos borrados=%, subtotales corregidos=%',
-    v_alias_items, v_deleted_items, v_alias_payments, v_deleted_payments, v_subtotals;
+  raise notice 'reconcile_sale_totals: alias lineas=%, lineas borradas=%, alias pagos=%, pagos borrados=%',
+    v_alias_items, v_deleted_items, v_alias_payments, v_deleted_payments;
 end
 $heal$;
 

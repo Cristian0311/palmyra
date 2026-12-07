@@ -26,6 +26,7 @@ import { refreshInventoryBranchesFromSupabase } from '../utils/refreshBranchInve
 import { buildLocalCompletedSalePatch } from '../utils/localCompletedSale';
 import { normalizeSemanticText } from '../../utils/textUtils';
 import { getActiveTenant } from '../../services/tenant';
+import { getCachedSaaSContext } from '../../services/offlineAuthContext';
 import { isCloudBusinessSyncAllowed } from '../../services/localPlanMode';
 import { INITIAL_PRODUCTS, INITIAL_INVENTORY } from '../storeInitialData';
 
@@ -101,6 +102,21 @@ export function createInventoryActions(set: StoreSet, get: StoreGet): any {
     // Crear producto y registrar existencias son operaciones distintas.
     // El stock inicial ya no se genera desde este formulario; se gestiona
     // exclusivamente desde la acción "Gestionar Stock" del inventario.
+    const cachedContext = get().currentUser?.id
+      ? getCachedSaaSContext(get().currentUser!.id)
+      : null;
+    const cachedLimit = Number(cachedContext?.subscription?.limits?.products);
+    const activos = get().products.filter(p => String((p as { status?: string }).status || '') !== 'archived').length;
+    // El trigger de la base de datos es la autoridad final; esta guarda evita
+    // que un producto creado sin conexión quede vendible pero rechazado en la
+    // nube (líneas de venta huérfanas).
+    if (Number.isFinite(cachedLimit) && cachedLimit > 0 && activos >= cachedLimit) {
+      get().addNotification(
+        `Límite de productos del plan alcanzado (${cachedLimit}). Archiva productos o mejora tu plan para añadir más.`,
+        'warning'
+      );
+      return false;
+    }
     let added = false;
     let duplicateField: 'sku' | 'name' | null = null;
     set((state) => {

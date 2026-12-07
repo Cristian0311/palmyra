@@ -2,7 +2,7 @@ import type { Workbook } from 'exceljs';
 
 import type { ExportRows, KpiDefinition } from './analytics';
 import type { ChartSpec } from './chartRenderer';
-import { addCoverSheet, addDataSheet, createWorkbook, downloadWorkbookBuffer, writeWorkbookBuffer, type ChartRenderer, type DataSheetDefinition } from './workbook';
+import { addCoverSheet, addDataSheet, createWorkbook, downloadWorkbookBuffer, sanitizeSheetName, writeWorkbookBuffer, type ChartRenderer, type DataSheetDefinition } from './workbook';
 import { buildFileName, reportStamp } from './theme';
 import { isLowStockQuantity } from '../../modules/inventory/utils/lowStock';
 
@@ -23,6 +23,15 @@ export interface InventoryExportRow {
   /** Umbral efectivo de alerta (producto → nivel → 5 por defecto). */
   lowStockThreshold?: number;
   status?: string;
+  /** Existencias por sucursal (id de sucursal → unidades). */
+  branchStock?: Record<string, number>;
+  /** Mínimo configurado por sucursal (id de sucursal → unidades). */
+  branchMin?: Record<string, number>;
+}
+
+export interface InventoryBranchRef {
+  id: string;
+  name: string;
 }
 
 export interface InventoryExportOptions {
@@ -31,6 +40,8 @@ export interface InventoryExportOptions {
   generatedAt?: Date;
   chartRenderer?: ChartRenderer;
   subtitle?: string;
+  /** Sucursales visibles. Con 2 o más se agrega el desglose por sucursal. */
+  branches?: InventoryBranchRef[];
 }
 
 interface CategoryAggregate {
@@ -102,6 +113,85 @@ function categoryDataRows(categories: CategoryAggregate[]): ExportRows {
   ]);
 }
 
+interface BranchSheet {
+  branch: InventoryBranchRef;
+  rows: InventoryExportRow[];
+  units: number;
+  valueCost: number;
+  valueSale: number;
+}
+
+function branchStockOf(row: InventoryExportRow, branchId: string): number | null {
+  if (!row.branchStock || !Object.prototype.hasOwnProperty.call(row.branchStock, branchId)) return null;
+  const value = Number(row.branchStock[branchId]);
+  return Number.isFinite(value) ? value : 0;
+}
+
+function branchStatus(quantity: number, minQuantity?: number): string {
+  if (quantity <= 0) return 'Agotado';
+  return isLowStockQuantity(quantity, undefined, minQuantity) ? 'Bajo mínimo' : 'Disponible';
+}
+
+function collectBranchSheets(rows: InventoryExportRow[], branches: InventoryBranchRef[]): BranchSheet[] {
+  const sheets: BranchSheet[] = [];
+  for (const branch of branches) {
+    const branchRows = rows.filter(row => branchStockOf(row, branch.id) !== null);
+    if (branchRows.length === 0) continue;
+    const units = branchRows.reduce((sum, row) => sum + (branchStockOf(row, branch.id) || 0), 0);
+    const valueCost = branchRows.reduce((sum, row) => sum + (Number(row.costPrice) || 0) * (branchStockOf(row, branch.id) || 0), 0);
+    const valueSale = branchRows.reduce((sum, row) => sum + (Number(row.price) || 0) * (branchStockOf(row, branch.id) || 0), 0);
+    sheets.push({ branch, rows: branchRows, units, valueCost, valueSale });
+  }
+  return sheets;
+}
+
+function branchDataRows(sheet: BranchSheet): ExportRows {
+  return sheet.rows.map(row => {
+    const quantity = branchStockOf(row, sheet.branch.id) || 0;
+    const minQuantity = row.branchMin && Object.prototype.hasOwnProperty.call(row.branchMin, sheet.branch.id)
+      ? Number(row.branchMin[sheet.branch.id]) || 0
+      : Number(row.minQuantity) || 0;
+    return [
+      row.sku || 'S/SKU',
+      row.name || 'Producto',
+      row.categoryName || 'Sin categoría',
+      row.unit || 'uds',
+      Number(row.price) || 0,
+      Number(row.costPrice) || 0,
+      quantity,
+      minQuantity,
+      (Number(row.costPrice) || 0) * quantity,
+      (Number(row.price) || 0) * quantity,
+      branchStatus(quantity, minQuantity),
+    ];
+  });
+}
+
+function branchSummaryRows(sheets: BranchSheet[]): ExportRows {
+  const totalUnits = sheets.reduce((sum, sheet) => sum + sheet.units, 0);
+  return sheets.map(sheet => [
+    sheet.branch.name,
+    sheet.rows.length,
+    sheet.units,
+    totalUnits > 0 ? (sheet.units / totalUnits) * 100 : 0,
+    sheet.valueCost,
+    sheet.valueSale,
+  ]);
+}
+
+function uniqueSheetName(taken: Set<string>, desired: string): string {
+  const base = sanitizeSheetName(desired);
+  let candidate = base;
+  let suffix = 2;
+  while (taken.has(candidate.toLowerCase())) {
+    const tags = ` (${suffix})`;
+    candidate = `${base.slice(0, 31 - tags.length).trimEnd()}${tags}`;
+    suffix += 1;
+  }
+  taken.add(candidate.toLowerCase());
+  return candidate;
+}
+
 export async function buildInventoryWorkbook(
   rows: InventoryExportRow[],
   options: InventoryExportOptions = {},
@@ -154,6 +244,13 @@ export async function buildInventoryWorkbook(
     : null;
 
   const subtitle = options.subtitle || `Valorización de inventario · ${currency} · Generado: ${reportStamp(generatedAt)}`;
+  const visibleBranches = Array.isArray(options.branches) ? options.branches.filter(branch => branch && branch.id) : [];
+  const branchSheets = visibleBranches.length > 1 ? collectBranchSheets(rows, visibleBranches) : [];
+  const reservedNames = new Set(['portada y resumen', 'inventario', 'valorización por categoría', 'resumen por sucursal']);
+  const branchSheetNames = new Map<string, string>();
+  for (const sheet of branchSheets) {
+    branchSheetNames.set(sheet.branch.id, uniqueSheetName(reservedNames, sheet.branch.name));
+  }
   await addCoverSheet(
     workbook,
     {
@@ -166,7 +263,15 @@ export async function buildInventoryWorkbook(
       kpis,
       charts: [stockChart, valueChart].filter((chart): chart is ChartSpec => Boolean(chart)),
       sections: [
-        { name: 'Inventario', records: rows.length, detail: 'Detalle por producto' },
+        { name: 'Inventario', records: rows.length, detail: 'Detalle por producto (general)' },
+        ...(branchSheets.length > 0
+          ? [{ name: 'Resumen por Sucursal', records: branchSheets.length, detail: 'Comparativo entre sucursales' }]
+          : []),
+        ...branchSheets.map(sheet => ({
+          name: branchSheetNames.get(sheet.branch.id) || sheet.branch.name,
+          records: sheet.rows.length,
+          detail: `Inventario de ${sheet.branch.name}`,
+        })),
         { name: 'Valorización por Categoría', records: categories.length, detail: 'Consolidado por departamento' },
       ],
       note: `Los valores de inventario se calculan con el costo y el precio actuales del catálogo en ${currency}.`,
@@ -199,6 +304,51 @@ export async function buildInventoryWorkbook(
     totalsLabel: 'TOTALES',
   };
   addDataSheet(workbook, inventorySheet);
+
+  if (branchSheets.length > 0) {
+    const summarySheet: DataSheetDefinition = {
+      name: 'Resumen por Sucursal',
+      title: 'Resumen de inventario por sucursal',
+      subtitle: `Unidades y valorización por sucursal · ${currency}`,
+      columns: [
+        { header: 'Sucursal', kind: 'text', width: 26 },
+        { header: 'Productos', kind: 'integer', width: 11, total: true },
+        { header: 'Unidades', kind: 'integer', width: 12, total: true },
+        { header: '% Unidades', kind: 'percent', width: 12 },
+        { header: `Valor a Costo (${currency})`, kind: 'currency', width: 18, total: true },
+        { header: `Valor a Venta (${currency})`, kind: 'currency', width: 18, total: true },
+      ],
+      rows: branchSummaryRows(branchSheets),
+      emptyMessage: 'No hay existencias registradas por sucursal.',
+      totalsLabel: 'TOTALES',
+    };
+    addDataSheet(workbook, summarySheet);
+
+    for (const sheet of branchSheets) {
+      const branchSheet: DataSheetDefinition = {
+        name: branchSheetNames.get(sheet.branch.id) || sheet.branch.name,
+        title: `Inventario · ${sheet.branch.name}`,
+        subtitle: `Existencias de la sucursal ${sheet.branch.name} · ${currency}`,
+        columns: [
+          { header: 'Código / SKU', kind: 'mono', width: 14 },
+          { header: 'Nombre del Producto', kind: 'text', width: 30 },
+          { header: 'Categoría', kind: 'text', width: 18 },
+          { header: 'Unidad', kind: 'text', width: 9 },
+          { header: `Precio Venta (${currency})`, kind: 'currency', width: 13 },
+          { header: `Costo (${currency})`, kind: 'currency', width: 13 },
+          { header: 'Stock en Sucursal', kind: 'integer', width: 12, total: true },
+          { header: 'Stock Mínimo', kind: 'integer', width: 11 },
+          { header: `Valor a Costo (${currency})`, kind: 'currency', width: 15, total: true },
+          { header: `Valor a Venta (${currency})`, kind: 'currency', width: 15, total: true },
+          { header: 'Estado', kind: 'text', width: 12 },
+        ],
+        rows: branchDataRows(sheet),
+        emptyMessage: `La sucursal ${sheet.branch.name} no tiene productos con existencias registradas.`,
+        totalsLabel: 'TOTALES',
+      };
+      addDataSheet(workbook, branchSheet);
+    }
+  }
 
   const categorySheet: DataSheetDefinition = {
     name: 'Valorización por Categoría',

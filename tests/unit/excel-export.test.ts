@@ -296,3 +296,45 @@ test('Inventario agrega valorización por categoría, estado y totales', async (
   assert.equal(categories.getCell(5, 4).value, 140);
   assert.equal(categories.getCell(7, 4).value, 140);
 });
+
+test('Inventario con varias sucursales agrega resumen y una hoja por sucursal', async () => {
+  const workbook = await buildInventoryWorkbook([
+    { name: 'Producto A', sku: 'A-1', categoryName: 'General', unit: 'uds', price: 100, costPrice: 60, totalStock: 5, minQuantity: 1, branchStock: { b1: 3, b2: 2 }, branchMin: { b1: 1, b2: 1 } },
+    { name: 'Producto B', sku: 'B-2', categoryName: 'General', unit: 'uds', price: 50, costPrice: 20, totalStock: 4, minQuantity: 3, branchStock: { b1: 4, b2: 0 }, branchMin: { b1: 3, b2: 3 } },
+    { name: 'Producto C', sku: 'C-3', categoryName: 'General', unit: 'uds', price: 200, costPrice: 100, totalStock: 0, minQuantity: 1, branchStock: { b2: 0 }, branchMin: { b2: 1 } },
+  ], {
+    businessName: 'PALMYRA Test',
+    currencyCode: 'CUP',
+    generatedAt: new Date(2026, 10, 22),
+    branches: [{ id: 'b1', name: 'Centro' }, { id: 'b2', name: 'Playa' }],
+  });
+
+  assert.deepEqual(
+    workbook.worksheets.map(sheet => sheet.name),
+    ['Portada y Resumen', 'Inventario', 'Resumen por Sucursal', 'Centro', 'Playa', 'Valorización por Categoría'],
+  );
+
+  const summary = workbook.getWorksheet('Resumen por Sucursal')!;
+  assert.equal(summary.getCell(5, 1).value, 'Centro');
+  assert.equal(summary.getCell(5, 3).value, 7);
+  assert.equal(summary.getCell(5, 5).value, 260);
+  assert.equal(summary.getCell(5, 6).value, 500);
+  assert.equal(summary.getCell(6, 1).value, 'Playa');
+  assert.equal(summary.getCell(6, 3).value, 2);
+  assert.equal(summary.getCell(6, 5).value, 120);
+  assert.equal(summary.getCell(6, 6).value, 200);
+  assert.equal(summary.getCell(7, 3).value, 9);
+  assert.equal(summary.getCell(7, 5).value, 380);
+  assert.equal(summary.getCell(7, 6).value, 700);
+
+  const centro = workbook.getWorksheet('Centro')!;
+  assert.equal(centro.getCell(5, 1).value, 'A-1');
+  assert.equal(centro.getCell(5, 7).value, 3);
+  assert.equal(centro.getCell(6, 7).value, 4);
+  assert.equal(centro.getCell(7, 7).value, 7);
+  const playa = workbook.getWorksheet('Playa')!;
+  assert.equal(playa.getCell(5, 7).value, 2);
+  assert.equal(playa.getCell(6, 7).value, 0);
+  assert.equal(playa.getCell(6, 11).value, 'Agotado');
+  assert.equal(playa.getCell(8, 7).value, 2);
+});

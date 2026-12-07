@@ -742,6 +742,14 @@ export default function Inventory() {
     const rows = inventoryData.full.map((item: any) => {
       const levels = Array.isArray(item.levels) ? item.levels : [];
       const minFromLevels = levels.reduce((min: number, level: any) => Math.max(min, Number(level.minQuantity) || 0), 0);
+      const branchStock: Record<string, number> = {};
+      const branchMin: Record<string, number> = {};
+      for (const level of levels) {
+        const branchId = String(level?.branchId || '');
+        if (!branchId) continue;
+        branchStock[branchId] = (branchStock[branchId] || 0) + (Number(level.quantity) || 0);
+        branchMin[branchId] = Math.max(branchMin[branchId] || 0, Number(level.minQuantity) || 0);
+      }
       return {
         id: item.id,
         name: item.name || '',
@@ -757,6 +765,8 @@ export default function Inventory() {
         minQuantity: minFromLevels || Number(item.minStockAlert) || 0,
         lowStockThreshold: getLowStockThreshold(item, minFromLevels),
         status: item.status,
+        branchStock,
+        branchMin,
       };
     });
     setIsExportingExcel(true);
@@ -768,6 +778,11 @@ export default function Inventory() {
       await exportInventoryToExcel(rows, {
         businessName: receiptConfig?.businessName || 'PALMYRA',
         currencyCode: baseCurrency.code,
+        // Con una sola sucursal el libro general ya es su inventario; el
+        // desglose solo aporta cuando hay varias y se exporta "todas".
+        branches: selectedBranch === 'all'
+          ? (allowedBranches || []).map(branch => ({ id: branch.id, name: branch.name }))
+          : [],
       });
       // `exportInventoryToExcel` lanza si el puente nativo rechazó escribir o si
       // el entorno no pudo iniciar la descarga: llegar aquí significa guardado.

@@ -1,26 +1,26 @@
 {
   "v": 1,
-  "version": "1.3.31",
+  "version": "1.3.32",
   "channel": "stable",
-  "releasedAt": "2026-12-07T02:29:04.338Z",
-  "notes": "# PALMYRA 1.3.31\n\nCorrecciones de reportes y sincronización.\n\n## Reportes y turnos\n- El total del turno, la caja esperada y el arqueo usan una sola fuente de\n  atribución: las ventas de un turno ya no se reparten entre turnos vecinos.\n- El detalle de un ticket muestra todas sus líneas; el total listado concuerda\n  con el total mostrado dentro del ticket.\n- Los turnos anulados en la nube llegan a cada equipo y desaparecen del reporte\n  en el siguiente refresco, sin turnos fantasma.\n- Se retiró el botón de editar fecha de la sección de reportes.\n\n## Sincronización\n- Las líneas de traslado viajan con la identidad de la operación: dejan de\n  morir como “padre no materializado” y el historial de traslados conserva su\n  detalle en cada equipo.\n- Los traslados se deduplican por operación al leer el historial local y la\n  nube, para que un mismo traslado no aparezca dos veces.\n- Las filas selladas con otra empresa se descartan al importar el estado local\n  en vez de reenviarse bajo la empresa activa (evita rechazos en cascada de\n  almacenes y turnos).\n- Se propone un parche de servidor: completa el SKU de las variantes y\n  reetiqueta como omitidos los rechazos legítimos de la bandeja de cambios.\n\n## Notas\n- Requiere reiniciar la app para aplicar la actualización.",
+  "releasedAt": "2026-12-07T03:29:32.184Z",
+  "notes": "# PALMYRA 1.3.32\n\nDesglose de inventario por sucursal, control del plan y correcciones de integridad.\n\n## Inventario\n- El Excel de inventario incluye la hoja general entre sucursales y, cuando hay\n  más de una, una hoja por sucursal con sus existencias, mínimo y valorización,\n  más un resumen comparativo entre sucursales.\n- Al crear un producto sin conexión se respeta el límite de productos del plan,\n  con un aviso claro. Antes se podían crear productos que la nube rechazaba y\n  luego se vendían sin llegar al servidor.\n- La validación del servidor sigue siendo la autoridad final.\n\n## Nube y sincronización\n- Los totales y la moneda de ventas históricas se normalizan de forma continua:\n  tickets con total truncado a una línea o etiquetados en otra moneda quedan\n  consistentes con sus líneas y pagos.\n- Un pago histórico etiquetado en divisa con tasa 1:1 se corrige a la moneda\n  base cuando el ticket completo cuadra al 100% con esos importes.\n- Se depuraron traslados heredados duplicados: los documentos vacíos y ecos\n  derivados ya no bloquean líneas ni inflan el historial.\n\n## Estabilidad\n- Arranque y sincronización sin cambios de API: las instalaciones existentes se\n  actualizan en el siguiente ciclo de actualización.",
   "rollout": 100,
   "artifacts": [
     {
       "platform": "windows",
       "name": "PALMYRA-POS-Setup.exe",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.31/PALMYRA-POS-Setup.exe",
-      "sha256": "c3c44912e1d2425a2d744d2924bf5ae537b439ea3d81ee46525b4846ac158de4",
-      "bytes": 114605381
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.32/PALMYRA-POS-Setup.exe",
+      "sha256": "41026ce5ddb54140fc85d61eeefca22c0d2b4c8fe42b22211cc39f37f21b6646",
+      "bytes": 114609073
     },
     {
       "platform": "android",
       "name": "PALMYRA-Android.apk",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.31/PALMYRA-Android.apk",
-      "sha256": "5fa5d5dba328505057fc9328be6656f53848bbb2a64a2e1610d22a153694c2d6",
-      "bytes": 2729122
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.32/PALMYRA-Android.apk",
+      "sha256": "4c8f5ad0d6be0b5e64e429f4d41ce55a44af6ac2eec6f07a5658899a2d39a2dc",
+      "bytes": 2733218
     }
   ],
   "keyId": "palmyra-stable-2026-11",
-  "signature": "NFpgigIsb1EKLs41WanuZm255AsQXLlFzEA7WqJ6bxvRpw7qJC_SOI5uD-OBge6N1oQJuBZJyRi3FlGcl0jy_A"
+  "signature": "pkw_Fz1vIHFBsU2gGID7qjIbSHGFxBmWlf_Qd38gKJ-6tqunxiNOkqwQboL_KyGJAFy5cchWwJT5NmSW5gnqUg"
 }
