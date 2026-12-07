@@ -16,13 +16,12 @@ import { ReportsSalesTab } from "../components/reports/ReportsSalesTab";
 import { ReportsPayrollTab } from "../components/reports/ReportsPayrollTab";
 import { CashMovementTicket } from "../components/cash/CashMovementTicket";
 import { ReportsTransactionDetailModal } from "../components/reports/ReportsTransactionDetailModal";
-import { buildCashMovementReceiptLines, buildDiscrepancyReceiptLines, buildShiftReceiptLines, buildTransferReceiptLines } from '../modules/reports/utils/reportReceiptLines';
+import { buildCashMovementReceiptLines, buildDiscrepancyReceiptLines, buildShiftReceiptLines } from '../modules/reports/utils/reportReceiptLines';
 import { getSessionDiscrepancyInfo as getSessionDiscrepancyInfoUtil } from '../modules/reports/utils/getSessionDiscrepancyInfo';
 import { buildDetailedMovements, calculatePerfectSessionBalances, getCompletedTransactionsForSession } from '../modules/reports/utils/reportSessionCalculations';
 import { useReportsPrinting } from '../modules/reports/hooks/useReportsPrinting';
 import { cn } from "../lib/utils";
 import { InfoTooltip } from "../components/InfoTooltip";
-import MultiCurrencyTotal from "../components/reports/MultiCurrencyTotal";
 import { ReportsStatBubbles } from "../components/reports/ReportsStatBubbles";
 import { getLocalDateYMD } from "../utils/dateUtils";
 import { matchesReportDateFilter } from '../modules/reports/utils/reportDateFilter';
@@ -35,7 +34,6 @@ import { useReportsAnalytics } from "../hooks/useReportsAnalytics";
 import type { ExcelExportData } from "../utils/excelExport";
 import { useReportVisibility } from "../modules/reports/hooks/useReportVisibility";
 import { ReportsHistoryPager } from "../components/reports/ReportsHistoryPager";
-import { getOfflineQueueCount } from "../services/offlineQueue";
 import PlanFeatureGate from "../components/PlanFeatureGate";
 import { decidePlanFeature } from "../services/planAccess";
 import { usePlanCode } from "../hooks/usePlanCode";
@@ -347,6 +345,7 @@ export default function Reports() {
 
   const { payrollList, filteredPayrollList, aggregatedPayrollByWorker } = useReportsPayroll({
     closedSessions,
+    allSessions: reconciledSessions,
     salarySettlements,
     transactions,
     userById,
@@ -390,6 +389,9 @@ export default function Reports() {
       baseCurrency,
       transactions,
       products,
+      // Sin la lista conciliada el cuadro de descuadres reimplementa la ventana
+      // y reporta dinero que el detalle del turno (con `reconciledSessions`) no ve.
+      allSessions: reconciledSessions,
     });
 
   // Correct a mis-recorded cash movement and recompute the shift discrepancy.
@@ -546,7 +548,11 @@ export default function Reports() {
     handlePrintCashMovementTicket,
     handlePrintTransferTicket,
   } = useReportsPrinting({
-    cashSessions,
+    // Imprimir debe resolver contra la MISMA lista conciliada que pinta el
+    // listado de turnos: los turnos «recuperados» a partir de sus ventas no
+    // viven en store.cashSessions y antes caían en el camino window.print()
+    // sobre una página sin área de impresión (salida en blanco o del sitio).
+    cashSessions: reconciledSessions,
     branches,
     users,
     transactions,
@@ -641,13 +647,14 @@ export default function Reports() {
     }
     const visibleTransactions = filteredTransactions.filter(tx => !hiddenReportIds.includes(tx.id));
     const visibleIds = new Set(visibleTransactions.map(tx => tx.id));
-    return { businessName: receiptConfig?.businessName || 'PALMYRA', transactions: visibleTransactions, cashSessions: filteredCashSessions, salarySettlements: filteredSalarySettlements, products, categories, currencies, branches, users, customers, bankTransactions: filteredBankTransactions, bankCards, inventory, transfers: filteredTransfers, returns: returns.filter(r => visibleIds.has(r.transactionId)), warranties: warranties.filter(w => visibleIds.has(w.transactionId)), baseCurrency, dateFilterLabel, companyCompensation };
+    return { businessName: receiptConfig?.businessName || 'PALMYRA', transactions: visibleTransactions, cashSessions: filteredCashSessions, allSessions: reconciledSessions, salarySettlements: filteredSalarySettlements, products, categories, currencies, branches, users, customers, bankTransactions: filteredBankTransactions, bankCards, inventory, transfers: filteredTransfers, returns: returns.filter(r => visibleIds.has(r.transactionId)), warranties: warranties.filter(w => visibleIds.has(w.transactionId)), baseCurrency, dateFilterLabel, companyCompensation };
   };
 
   const { exportMenuRef, showExportMenu, setShowExportMenu, exportSuccess, isExporting, handleExportFullExcel, handleExportSectionExcel } = useReportsExport(getExportData, addNotification);
 
-  // Find printable shift data
-  const printSession = cashSessions.find(s => s.id === printSessionId);
+  // Find printable shift data — same reconciled source as the visible lists,
+  // so imprimir un turno recuperado también pinta su área de impresión.
+  const printSession = printSessionId ? (sessionById.get(printSessionId) || cashSessions.find(s => s.id === printSessionId) || null) : null;
   const printPayrollItem = printSession ? payrollList.find(p => p.sessionId === printSession.id) : null;
   const printBranch = printSession ? branches.find(b => b.id === printSession.branchId) : null;
   // Resolución del turno abierto: datos en vivo si el turno sigue en la lista
@@ -658,8 +665,8 @@ export default function Reports() {
     : null;
 
   const expandedSessionTickets = useMemo(
-    () => (expandedSessionRecord ? getCompletedTransactionsForSession(expandedSessionRecord, transactions) : []),
-    [expandedSessionRecord, transactions],
+    () => (expandedSessionRecord ? getCompletedTransactionsForSession(expandedSessionRecord, transactions, reconciledSessions) : []),
+    [expandedSessionRecord, transactions, reconciledSessions],
   );
   const expandedSessionHidden = expandedSessionTickets.length > 0 &&
     expandedSessionTickets.every(tx => hiddenReportIds.includes(tx.id));
@@ -915,7 +922,9 @@ export default function Reports() {
       {activeTab === "sales" && (
         <ReportsSalesTab
           sessions={filteredSessions}
+          allSessions={reconciledSessions}
           transactions={filteredTransactions}
+          allTransactions={transactions}
           payroll={filteredPayrollList}
           users={users}
           branches={branches}
@@ -1764,10 +1773,12 @@ export default function Reports() {
       {expandedSessionRecord && (
         <ReportsSessionDetailModal
           session={expandedSessionRecord}
+          allSessions={reconciledSessions}
           transactions={transactions}
-          users={users}
           currencies={currencies}
           formatMoney={formatMoney}
+          getProductName={product => getProductName(product as any)}
+          hiddenTxIds={hiddenReportIds}
           sessionTurnLabel={getSessionTurnLabel(expandedSessionRecord, sessionTurnMap)}
           payrollItem={payrollList.find(item => item.sessionId === expandedSessionRecord.id) || null}
           discrepancyInfo={getSessionDiscrepancyInfo(expandedSessionRecord)}
@@ -1789,7 +1800,7 @@ export default function Reports() {
       {/* Modal: Detalle y Auditoría de Descuadre y Cierre Forzado */}
       {selectedDiscrepancyDetailSession && (
         <Suspense fallback={detailModalFallback}>
-          <ReportsDiscrepancyDetailModal {...{ addNotification, baseCurrency, branches, currencies, currentUser: store.currentUser, formatMoney, getSessionDiscrepancyInfo, handlePrintDiscrepancyTicket, handlePrintShiftTicket, selectedDiscrepancyDetailSession, sessionTurnMap, setSelectedDiscrepancyDetailSession, transactions, updateCashSession, users }} />
+          <ReportsDiscrepancyDetailModal {...{ addNotification, baseCurrency, branches, currencies, currentUser: store.currentUser, formatMoney, getSessionDiscrepancyInfo, handlePrintDiscrepancyTicket, handlePrintShiftTicket, selectedDiscrepancyDetailSession, sessionTurnMap, setSelectedDiscrepancyDetailSession, transactions, reconciledSessions, updateCashSession, users }} />
         </Suspense>
       )}
 
@@ -1803,7 +1814,7 @@ export default function Reports() {
       {/* Hidden Thermal Printer Area */}
       {printSession && (
         <Suspense fallback={null}>
-          <ReportsPrintableSession {...{ formatMoney, getProductName, printBranch, printPayrollItem, printSession, products, sessionTurnMap, transactions, users }} />
+          <ReportsPrintableSession {...{ formatMoney, getProductName, printBranch, printPayrollItem, printSession, products, reconciledSessions, sessionTurnMap, transactions, users }} />
         </Suspense>
       )}
     </div>

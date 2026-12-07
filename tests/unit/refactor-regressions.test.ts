@@ -217,6 +217,8 @@ test('closure receipt formatter includes session totals, physical count and payr
     transactions: [{
       id: 't1',
       sessionId: 's1',
+      status: 'completed',
+      date: '2026-10-05T11:00:00Z',
       total: 130,
       items: [{ id: 'i1', product: { id: 'p1', name: 'Test', price: 130, costPrice: 100 }, quantity: 1, price: 130 }],
       payments: [{ currencyCode: 'CUP', method: 'cash', amount: 130 }],

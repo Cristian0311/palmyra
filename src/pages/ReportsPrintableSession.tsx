@@ -2,23 +2,21 @@ type ModalProps = Record<string, any>;
 
 import { PalmyraWordmark } from "../components/PalmyraWordmark";
 import { getSessionTurnLabel } from "../modules/reports/utils/sessionTurnLabels";
+import { getCompletedTransactionsForSession } from "../modules/reports/utils/reportSessionCalculations";
 
 export default function ReportsPrintableSession(props: ModalProps) {
   // Nunca desestructurar `String`: props no lo trae y la variable local
   // quedaría `undefined`, reventando el filtro AJUSTE_ al imprimir el ticket.
-  const { formatMoney, getProductName, printBranch, printPayrollItem, printSession, products, sessionTurnMap, transactions, users } = props;
+  const { formatMoney, getProductName, printBranch, printPayrollItem, printSession, products, reconciledSessions, sessionTurnMap, transactions, users } = props;
   return (
     <>
       {printSession && (
         <div id="print-closure-area" className="hidden">
           {(() => {
-            const sessionTx = transactions.filter(t =>
-              t.branchId === printSession.branchId &&
-              t.sessionId === printSession.id &&
-              t.status === 'completed' &&
-              !t.deletedAt &&
-              !String(t.notes || '').startsWith('AJUSTE_')
-            );
+            // Autoridad única: el papel mostraba solo los tickets estancados con
+            // `sessionId`, mientras la pantalla y el listado imputaban también los
+            // heredados por ventana. El mismo arqueo salía impreso con otro total.
+            const sessionTx = getCompletedTransactionsForSession(printSession, transactions, reconciledSessions);
             const totalSales = sessionTx.reduce((sum, tx) => sum + Math.max(0, Number(tx.total) || 0), 0);
             const totalItems = sessionTx.reduce((sum, tx) => sum + (tx.items || []).reduce((s, i) => s + (i.quantity || 0), 0), 0);
             const workerName = printSession.workerName || users.find(u => u.id === printSession.userId)?.name || 'Vendedor';

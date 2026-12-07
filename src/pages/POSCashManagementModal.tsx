@@ -7,11 +7,12 @@ import { Product, Payment, Transaction, CashRegisterSession, Currency } from "..
 import { formatMoney } from "../modules/pos/utils/paymentMath";
 import { CashMovementTicket } from "../components/cash/CashMovementTicket";
 import { findSessionEmployeeUser } from "../services/employeeCompensation";
+import { getCompletedTransactionsForSession } from "../modules/reports/utils/reportSessionCalculations";
 
 type ModalProps = Record<string, any>;
 
 export default function POSCashManagementModal(props: ModalProps) {
-  const { activeTransactions, addNotification, bankCards, baseCurrency, cashDisplayCurrencies, cashManagementTab, closingBalances, companyCompensation, currencies, currentSession, currentUser, expectedBalances, formatSalaryCUP, handleAddMovement, handleClose, handlePrintClosureThermal, handleThermalPrint, isClosingSession, movementData, products, removeCashMovement, salesFilter, salesSubTab, sessionClosingDate, sessionWorkerName, setCashManagementTab, setClosingBalances, setMovementData, setSalesFilter, setSalesSubTab, setSessionClosingDate, setShowCashManagementModal, setShowReceiptModal, showCashManagementModal, turnProductSalaryRows, users } = props;
+  const { activeTransactions, addNotification, bankCards, baseCurrency, cashDisplayCurrencies, cashManagementTab, cashSessions, closingBalances, companyCompensation, currencies, currentSession, currentUser, expectedBalances, formatSalaryCUP, handleAddMovement, handleClose, handlePrintClosureThermal, handleThermalPrint, isClosingSession, movementData, products, removeCashMovement, salesFilter, salesSubTab, sessionClosingDate, sessionWorkerName, setCashManagementTab, setClosingBalances, setMovementData, setSalesFilter, setSalesSubTab, setSessionClosingDate, setShowCashManagementModal, setShowReceiptModal, showCashManagementModal, turnProductSalaryRows, users } = props;
   const [confirmAction, setConfirmAction] = useState<{ kind: 'movement' | 'sale'; id: string; description?: string; ticketLabel?: string } | null>(null);
   const [voidReason, setVoidReason] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -19,9 +20,12 @@ export default function POSCashManagementModal(props: ModalProps) {
     ? 1
     : (currencies.find((c: Currency) => c.code === code)?.rateToBase || 1);
 
-  const closeSalesTotal = (activeTransactions || [])
-    .filter((t: Transaction) => t.sessionId === currentSession?.id && !t.deletedAt && t.status === 'completed' && !String(t.notes || '').startsWith('AJUSTE_'))
-    .reduce((sum: number, t: Transaction) => sum + (Number(t.total) || 0), 0);
+  // Autoridad única: antes solo contaba los tickets estancados con `sessionId`,
+  // así el total del cuadro de cierre era menor que el del turno en Reportes.
+  const closeSessionTx = currentSession
+    ? getCompletedTransactionsForSession(currentSession, activeTransactions || [], cashSessions)
+    : [];
+  const closeSalesTotal = closeSessionTx.reduce((sum: number, t: Transaction) => sum + (Number(t.total) || 0), 0);
 
   const closeExpenseBase = (currentSession?.movements || []).reduce((sum: number, movement: any) => {
     if (movement.type === 'income') return sum;
@@ -232,9 +236,7 @@ export default function POSCashManagementModal(props: ModalProps) {
                 </div>              ) : cashManagementTab === 'sales' ? (
                 <div className="space-y-4">
                   {(() => {
-                    const sessionTx = activeTransactions.filter(t => 
-                      t.sessionId === currentSession?.id && !t.deletedAt && t.status === 'completed' && !String(t.notes || '').startsWith('AJUSTE_')
-                    );
+                    const sessionTx = closeSessionTx;
 
                     // Categorize payment types
                     let cashCupSum = 0;
@@ -952,15 +954,7 @@ export default function POSCashManagementModal(props: ModalProps) {
                       {(() => {
                         const sessionUser = findSessionEmployeeUser(currentSession, users, sessionWorkerName);
                         if (!sessionUser) return null;
-                        const sessionOpenMs = new Date(currentSession.openedAt).getTime();
-                        const sessionCloseMs = currentSession.closedAt ? new Date(currentSession.closedAt).getTime() : Infinity;
-                        const sessionTx = activeTransactions.filter((t: Transaction) => {
-                          if (t.deletedAt || t.status !== 'completed' || String(t.notes || '').startsWith('AJUSTE_')) return false;
-                          if (t.sessionId === currentSession.id) return true;
-                          if (t.sessionId || t.branchId !== currentSession.branchId) return false;
-                          const txTime = new Date(t.date).getTime();
-                          return Number.isFinite(txTime) && txTime >= sessionOpenMs && txTime <= sessionCloseMs;
-                        });
+                        const sessionTx = closeSessionTx;
                         const commissions = sessionTx.reduce((sum: number, tx: Transaction) => {
                           const sellers = tx.sellerEmployeeIds?.length ? tx.sellerEmployeeIds : [tx.userId];
                           const splitFactor = Math.max(1, sellers.length);

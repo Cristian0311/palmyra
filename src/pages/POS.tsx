@@ -27,7 +27,7 @@ import { POSClosurePrintArea } from "../components/pos/POSClosurePrintArea";
 import { getAuthorizedWarehouseIds, getSingleAuthorizedWarehouseId, getWarehouseId } from "../modules/warehouse/warehouseScope";
 import { pullOpenCashSessionsFromSupabase } from "../services/supabaseSync";
 import { calculateExpectedSessionBalances } from "../modules/pos/utils/cashMath";
-import { buildDiscrepancyDetails, calculateExpectedCashBase, hasRealDifference, round6, shortageBaseAtClose } from "../services/cash/expectedCash";
+import { buildDiscrepancyDetails, calculateExpectedCashBase, collectSessionTransactions, hasRealDifference, round6, shortageBaseAtClose } from "../services/cash/expectedCash";
 import { aggregateTransferPayments, buildTransactionTicketId, finalizeCheckoutPayments } from '../modules/pos/utils/checkoutUtils';
 import { rememberOfflinePosCredential, verifyOfflinePosCredential, rememberOfflinePosResumeGrant, verifyOfflinePosResumeGrant } from "../services/offlinePosAuth";
 import { findSessionEmployeeUser, sessionHasOwnerIdentity } from "../services/employeeCompensation";
@@ -700,15 +700,18 @@ export default function POS() {
   }, [currencies]);
 
   const expectedBalances = React.useMemo(
-    () => calculateExpectedSessionBalances(currentSession, activeTransactions, currentBranchId, baseCurrency, currencies),
-    [currentSession, activeTransactions, currentBranchId, baseCurrency, currencies]
+    () => calculateExpectedSessionBalances(currentSession, activeTransactions, currentBranchId, baseCurrency, currencies, cashSessions),
+    [currentSession, activeTransactions, currentBranchId, baseCurrency, currencies, cashSessions]
   );
 
   // Desglose de liquidación del turno conectado a la configuración salarial global.
   const turnProductSalaryRows = React.useMemo(() => {
     if (!currentSession) return [];
     const rows = new Map<string, any>();
-    activeTransactions.filter(tx => tx.branchId === currentBranchId && tx.status === 'completed' && !tx.deletedAt && !String(tx.notes || '').startsWith('AJUSTE_') && new Date(tx.date) >= new Date(currentSession.openedAt) && (!tx.sessionId || tx.sessionId === currentSession.id)).forEach(tx => {
+    // Esperado y liquidación salen del MISMO filtro: `calculateExpectedSessionBalances`
+    // ya usa la autoridad de Reportes, así que una regla propia aquí descuadraba
+    // la nómina mostrada del efectivo declarado.
+    collectSessionTransactions(currentSession, activeTransactions, cashSessions).forEach(tx => {
       const sellers = tx.sellerEmployeeIds?.length ? tx.sellerEmployeeIds : [tx.userId];
       const splitFactor = Math.max(1, sellers.length);
       const saleTotal = Math.max(0, Number(tx.total) || 0);
@@ -741,14 +744,14 @@ export default function POS() {
       });
     });
     return Array.from(rows.values()).sort((x: any, y: any) => String(x.employeeName).localeCompare(String(y.employeeName)) || String(x.productName).localeCompare(String(y.productName)));
-  }, [currentSession, activeTransactions, currentBranchId, productById, userById, companyCompensation]);
+  }, [currentSession, activeTransactions, cashSessions, productById, userById, companyCompensation]);
 
   const totalExpectedToDeliver = React.useMemo(() => {
     // Mismo número que graba closeSession y que contrasta el RPC de cierre.
     return currentSession
-      ? calculateExpectedCashBase(currentSession, activeTransactions, currencies)
+      ? calculateExpectedCashBase(currentSession, activeTransactions, currencies, cashSessions)
       : 0;
-  }, [currentSession, activeTransactions, currencies]);
+  }, [currentSession, activeTransactions, currencies, cashSessions]);
 
 
   const handleReturnItem = async () => {
@@ -846,7 +849,8 @@ export default function POS() {
       const expectedCashBase = calculateExpectedCashBase(
         { ...currentSession, closedAt: finalClosingDate },
         activeTransactions,
-        currencies
+        currencies,
+        cashSessions
       );
 
       const sessionToClose: CashRegisterSession = {
@@ -1863,7 +1867,7 @@ export default function POS() {
       {/* Cash Management Modal */}
       {showCashManagementModal && currentSession && (
         <Suspense fallback={null}>
-          <POSCashManagementModal {...{ activeTransactions, addNotification, bankCards, baseCurrency, cashDisplayCurrencies, cashManagementTab, closingBalances, companyCompensation, currencies, currentSession, currentUser, expectedBalances, formatSalaryCUP, handleAddMovement, handleClose, handlePrintClosureThermal, handleThermalPrint, isClosingSession, movementData, products, removeCashMovement, salesFilter, salesSubTab, sessionClosingDate, sessionWorkerName, setCashManagementTab, setClosingBalances, setMovementData, setSalesFilter, setSalesSubTab, setSessionClosingDate, setShowCashManagementModal, setShowReceiptModal, showCashManagementModal, turnProductSalaryRows, users }} />
+          <POSCashManagementModal {...{ activeTransactions, addNotification, bankCards, baseCurrency, cashDisplayCurrencies, cashManagementTab, cashSessions, closingBalances, companyCompensation, currencies, currentSession, currentUser, expectedBalances, formatSalaryCUP, handleAddMovement, handleClose, handlePrintClosureThermal, handleThermalPrint, isClosingSession, movementData, products, removeCashMovement, salesFilter, salesSubTab, sessionClosingDate, sessionWorkerName, setCashManagementTab, setClosingBalances, setMovementData, setSalesFilter, setSalesSubTab, setSessionClosingDate, setShowCashManagementModal, setShowReceiptModal, showCashManagementModal, turnProductSalaryRows, users }} />
         </Suspense>
       )}
 
@@ -2317,7 +2321,7 @@ export default function POS() {
       )}
       {showSalarySummary && lastClosedSession && (
         <Suspense fallback={null}>
-          <POSSalarySummaryModal {...{ activeTransactions, bankCards, bankTransactions, baseCurrency, companyCompensation, currentUser, formatSalaryCUP, handlePrintClosureThermal, lastClosedSession, navigate, products, salarySettlements, setShowSalarySummary, showSalarySummary, users }} />
+          <POSSalarySummaryModal {...{ activeTransactions, bankCards, bankTransactions, baseCurrency, cashSessions, closureTurnLabel, companyCompensation, currentUser, formatSalaryCUP, handlePrintClosureThermal, lastClosedSession, navigate, products, salarySettlements, setShowSalarySummary, showSalarySummary, users }} />
         </Suspense>
       )}
 
@@ -2414,6 +2418,7 @@ export default function POS() {
         session={lastClosedSession}
         sessionTurnLabel={closureTurnLabel}
         transactions={activeTransactions}
+        allSessions={cashSessions}
         products={products}
         users={users}
         currentUser={currentUser}

@@ -25,6 +25,7 @@ import { buildLocalVoidTransactionPatch } from '../utils/localVoidTransaction';
 import { buildLocalCompletedSalePatch } from '../utils/localCompletedSale';
 import { replaceRemoteRecords } from '../utils/replaceRemoteRecords';
 import { calculateExpectedCashBase, calculateExpectedBalances, buildDiscrepancyDetails } from '../../services/cash/expectedCash';
+import { getCompletedTransactionsForSession } from '../../modules/reports/utils/reportSessionCalculations';
 import { findSessionEmployeeUser } from '../../services/employeeCompensation';
 import { removeFromOfflineQueueByAction, removeFromOfflineQueueByTransactionId } from '../../services/offlineQueue/outboxUtils';
 import {
@@ -244,15 +245,15 @@ export function createCashActions(set: StoreSet, get: StoreGet): any {
       return false;
     }
 
-    const sessionTxs = get().transactions.filter(t =>
-      t.status === 'completed' &&
-      !t.deletedAt &&
-      !String(t.notes || '').startsWith('AJUSTE_') &&
-      (t.sessionId
-        ? t.sessionId === session.id
-        : (t.branchId === session.branchId &&
-           new Date(t.date).getTime() >= sessionOpenTime &&
-           new Date(t.date).getTime() <= closingTime))
+    // Autoridad única de pertenencia (misma que Reportes): el cierre persiste el
+    // esperado y las comisiones sobre los tickets que ese turno realmente tuvo.
+    // Con el filtro propio, el arqueo contaba tickets heredados que Reportes
+    // asignaba a otro turno y el número grabado cambiaba según la pantalla.
+    const closingSession = { ...session, closedAt: finalClosingDate, status: 'closed' as const };
+    const sessionTxs = getCompletedTransactionsForSession(
+      closingSession,
+      get().transactions,
+      get().cashSessions
     );
     const user = findSessionEmployeeUser(session, get().users, workerName);
     // Todas las ventas del turno comparten el día de negocio del arqueo.
@@ -564,15 +565,14 @@ export function createCashActions(set: StoreSet, get: StoreGet): any {
         ? session.closingBalances
         : [{ currencyCode: get().getBaseCurrency().code, amount: session.openingBalance || 0, method: 'cash' as const, exchangeRate: 1 }];
 
-    const sessionTxs = (get().transactions || []).filter(t =>
-      !String(t.notes || '').startsWith('AJUSTE_') &&
-      t.status === 'completed' &&
-      !t.deletedAt &&
-      (t.sessionId === session.id ||
-        (t.sessionId == null &&
-          t.branchId === session.branchId &&
-          new Date(t.date).getTime() >= new Date(session.openedAt).getTime() &&
-          new Date(t.date).getTime() <= new Date(finalClosingDate).getTime()))
+    // Misma autoridad que el cierre normal y que Reportes. Aquí además el filtro
+    // pedía `t.sessionId == null`, así que un ticket heredado con `session_id`
+    // vacío (las migraciones escriben '') no entraba al arqueo forzado aunque el
+    // turno fuera su dueño.
+    const sessionTxs = getCompletedTransactionsForSession(
+      { ...session, closedAt: finalClosingDate, status: 'closed' as const },
+      get().transactions || [],
+      get().cashSessions
     );
     const user = findSessionEmployeeUser(session, get().users);
     const sessionSaleIds = new Set(sessionTxs.map(tx => String(tx.id)));

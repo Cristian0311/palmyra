@@ -237,10 +237,26 @@ function copyBusinessFields(
 }
 
 /** Id estable de la línea con el mismo criterio que el importador legado. */
-function childId(prefix: string, rawId: unknown, index: number): string {
-  if (typeof rawId === "string" && rawId.trim()) return prefix + rawId.trim();
-  if (typeof rawId === "number" && Number.isFinite(rawId)) return prefix + String(rawId);
-  return prefix + String(index);
+const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Mismo contrato que `childRowId` de `importLegacy`: un id con forma de UUID ya
+ * está materializado, así que viaja desnudo para que el reintento caiga en
+ * `on conflict (id) do update` sobre la fila existente en vez de crear otra
+ * generación para la misma línea.
+ */
+function childId(prefix: string, rawId: unknown, index: number, taken?: Set<string>): string {
+  const value =
+    typeof rawId === "string" ? rawId.trim()
+      : typeof rawId === "number" && Number.isFinite(rawId) ? String(rawId)
+        : "";
+  const id = !value
+    ? prefix + String(index)
+    : UUID_TEXT.test(value) && !taken?.has(value.toLowerCase())
+      ? value.toLowerCase()
+      : prefix + value;
+  taken?.add(id.toLowerCase());
+  return id;
 }
 
 function productOf(candidate: Record<string, unknown>): Record<string, unknown> | null {
@@ -397,12 +413,13 @@ function buildSaleItemRows(
   at: string
 ): LocalRow[] {
   const prefix = `${normalized.saleId}:item:`;
+  const claimed = new Set<string>();
   return normalized.items.map((line, index) => {
     const source = line.input as unknown as Record<string, unknown>;
     const product = productOf(source);
     const row = {} as LocalRow;
     copyBusinessFields(row as Record<string, unknown>, source, ITEM_SKIP);
-    row.id = childId(prefix, line.input.id, index);
+    row.id = childId(prefix, line.input.id, index, claimed);
     row.company_id = input.companyId;
     row.version = 1;
     row.updated_at = at;
@@ -427,10 +444,11 @@ function buildSalePaymentRows(
   at: string
 ): LocalRow[] {
   const prefix = `${normalized.saleId}:pay:`;
+  const claimed = new Set<string>();
   return normalized.payments.map((payment, index) => {
     const row = {} as LocalRow;
     copyBusinessFields(row as Record<string, unknown>, payment as Record<string, unknown>, PAYMENT_SKIP);
-    row.id = childId(prefix, payment.id, index);
+    row.id = childId(prefix, payment.id, index, claimed);
     row.company_id = input.companyId;
     row.version = 1;
     row.updated_at = at;
@@ -465,6 +483,7 @@ function buildMovementRows(
         }));
 
   const prefix = `${normalized.saleId}:stock:`;
+  const claimed = new Set<string>();
   return source.map((movement, index) => {
     if (!movement || typeof movement !== "object") {
       throw new HotPathError("invalid_input", `El movimiento de inventario ${index} no es válido`);
@@ -472,7 +491,7 @@ function buildMovementRows(
     const record = movement as unknown as Record<string, unknown>;
     const row = {} as LocalRow;
     copyBusinessFields(row, record, MOVEMENT_SKIP);
-    row.id = childId(prefix, movement.id, index);
+    row.id = childId(prefix, movement.id, index, claimed);
     row.company_id = input.companyId;
     row.version = 1;
     row.updated_at = at;
@@ -669,6 +688,7 @@ function buildCashMovementRows(
   at: string
 ): LocalRow[] {
   const prefix = `${sessionId}:mov:`;
+  const claimed = new Set<string>();
   return movements.map((movement, index) => {
     if (!movement || typeof movement !== "object") {
       throw new HotPathError("invalid_input", `El movimiento de caja ${index} no es válido`);
@@ -683,7 +703,7 @@ function buildCashMovementRows(
     }
     const row = {} as LocalRow;
     copyBusinessFields(row as Record<string, unknown>, movement as Record<string, unknown>, COMMON_KEYS);
-    row.id = childId(prefix, movement.id, index);
+    row.id = childId(prefix, movement.id, index, claimed);
     row.company_id = companyId;
     row.version = 1;
     row.updated_at = firstText(movement.date) ?? at;

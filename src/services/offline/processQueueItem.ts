@@ -28,6 +28,7 @@ import {
   pushCashMovementToSupabase, deleteCashMovementFromSupabase, pushCashSessionMetadataToSupabase,
   applyInventoryAdjustmentToSupabase, reconcileInventoryToSupabase
 } from '../supabaseSync';
+import { collapseSaleItemEchoes, fetchChildRows } from '../supabaseSync/pull/childRows';
 import { addSyncLog } from '../../utils/syncLogger';
 import { getActiveTenant } from '../tenant';
 import { filterLocalTransfers } from '../localDb/repositories';
@@ -544,12 +545,11 @@ async function replayQueueItem(supabase: any, item: OfflineQueueItem): Promise<b
         if (completedSaleIds.length) {
           const tenant = await getActiveTenant();
           const [itemsRes, productsRes, employeesRes, compensationRes] = await Promise.all([
-            supabase.from('sale_items').select('sale_id,product_id,quantity,line_total').in('sale_id', completedSaleIds),
+            fetchChildRows(supabase, 'sale_items', 'sale_id', completedSaleIds),
             supabase.from('products').select('id,commission_fixed,commission_percent').eq('company_id', tenant.companyId),
             supabase.from('employees').select('id,user_id,compensation_type,sales_percentage').eq('company_id', tenant.companyId).eq('active', true),
             callGetCompensationSettingsRPC()
           ]);
-          if (itemsRes.error) throw itemsRes.error;
           if (productsRes.error) throw productsRes.error;
           if (employeesRes.error) throw employeesRes.error;
           if (!compensationRes.success) throw new Error(compensationRes.error || 'No se pudo obtener la configuración de compensación.');
@@ -559,8 +559,15 @@ async function replayQueueItem(supabase: any, item: OfflineQueueItem): Promise<b
           const employeeByUserId = new Map<string, any>((employeesRes.data || []).filter((e: any) => e.user_id).map((e: any) => [e.user_id, e]));
           const saleMap = new Map<string, any>((persistedSales || []).map((s: any) => [s.id, s]));
 
+          // Las líneas espejo del bucle eco (PK derivada, contenido idéntico) no
+          // son ventas: en modo `fixed_product` la comisión se paga por fila, así
+          // que cada copia multiplicaba el salario (medido 2.48x en MARE). Se
+          // desautorizan con el mismo criterio que la lectura de Reportes: solo
+          // cuando el subtotal sin copias reproduce `sales.total`.
+          const logicalItems = collapseSaleItemEchoes(itemsRes, saleId => saleMap.get(saleId)?.total);
+
           const processedPercentageSales = new Set<string>();
-          for (const saleItem of itemsRes.data || []) {
+          for (const saleItem of logicalItems) {
             const product = productMap.get(saleItem.product_id);
             const sale = saleMap.get(saleItem.sale_id);
             if (!product || !sale) continue;

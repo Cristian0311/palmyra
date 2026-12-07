@@ -1,4 +1,5 @@
 import type { CashRegisterSession, Currency, Payment, Transaction } from '../../../types';
+import { getCompletedTransactionsForSession } from '../../reports/utils/reportSessionCalculations';
 
 /**
  * FUENTE ÚNICA DE VERDAD del esperado de caja.
@@ -27,22 +28,20 @@ const normalizeMethod = (method: string): 'cash' | 'transfer' => (
  * Ventas que cuentan para el esperado: completadas, no borradas, no AJUSTE_*.
  * Las ventas legadas sin sessionId cuentan solo si son del mismo almacén y
  * caen dentro de la ventana horaria del turno.
+ *
+ * Delega en la autoridad de Reportes (`getCompletedTransactionsForSession`) para
+ * que el arqueo del POS, el cierre y el cuadro de discrepancias decidan sobre la
+ * MISMA selección de tickets. Antes cada pantalla reimplementaba la ventana y
+ * divergían: un turno anulado o cerrado sin instante de cierre prestaba tickets,
+ * y dos turnos solapados reclamaban el mismo cobro (si se pasa `allSessions`, la
+ * imputación es exclusiva del dueño determinista).
  */
 export function collectSessionTransactions(
   session: CashRegisterSession,
   transactions: Transaction[],
+  allSessions?: readonly CashRegisterSession[],
 ): Transaction[] {
-  const sessionOpenedAt = new Date(session.openedAt || 0).getTime();
-  const sessionClosedAt = session.closedAt
-    ? new Date(session.closedAt).getTime()
-    : Number.POSITIVE_INFINITY;
-  return transactions.filter(transaction => {
-    if (transaction.status !== 'completed' || transaction.deletedAt || String(transaction.notes || '').startsWith('AJUSTE_')) return false;
-    if (transaction.sessionId) return transaction.sessionId === session.id;
-    const transactionAt = new Date(transaction.date).getTime();
-    return transaction.branchId === session.branchId && Number.isFinite(transactionAt) &&
-      transactionAt >= sessionOpenedAt && transactionAt <= sessionClosedAt;
-  });
+  return getCompletedTransactionsForSession(session, transactions, allSessions);
 }
 
 type ExpectedRow = {
@@ -67,6 +66,7 @@ function buildExpectedRows(
   transactions: Transaction[],
   baseCurrency: Currency,
   currencies: Currency[],
+  allSessions?: readonly CashRegisterSession[],
 ): { rows: ExpectedRow[]; cashBaseTotal: number } {
   const currencyByCode = new Map(currencies.map(currency => [currency.code, currency]));
   const rows = new Map<string, ExpectedRow>();
@@ -86,7 +86,7 @@ function buildExpectedRows(
   // Fondo de apertura, siempre en moneda base.
   addContribution(getRow(baseCurrency.code, 'cash', 1), Number(session.openingBalance) || 0, 1);
 
-  for (const tx of collectSessionTransactions(session, transactions)) {
+  for (const tx of collectSessionTransactions(session, transactions, allSessions)) {
     // Cierre y Cuadre Perfecto deben incluir cada medio de cobro por separado.
     // Antes solo se agregaba cash, por lo que las transferencias se quedaban en
     // cero y el cierre las marcaba como descuadre aunque estuvieran cobradas.
@@ -140,9 +140,10 @@ export function calculateExpectedSessionBalances(
   _currentBranchId: string,
   baseCurrency: Currency,
   currencies: Currency[],
+  allSessions?: readonly CashRegisterSession[],
 ): Payment[] {
   if (!session) return [];
-  return buildExpectedRows(session, transactions, baseCurrency, currencies).rows.map(row => ({
+  return buildExpectedRows(session, transactions, baseCurrency, currencies, allSessions).rows.map(row => ({
     currencyCode: row.currencyCode as Payment['currencyCode'],
     amount: row.amount,
     exchangeRate: row.exchangeRate,
@@ -160,6 +161,7 @@ export function calculateExpectedCashBaseTotal(
   transactions: Transaction[],
   baseCurrency: Currency,
   currencies: Currency[],
+  allSessions?: readonly CashRegisterSession[],
 ): number {
-  return buildExpectedRows(session, transactions, baseCurrency, currencies).cashBaseTotal;
+  return buildExpectedRows(session, transactions, baseCurrency, currencies, allSessions).cashBaseTotal;
 }

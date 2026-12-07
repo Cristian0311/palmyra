@@ -63,13 +63,22 @@ export function useReportsAnalytics(params: {
         const categoryId = prod?.categoryId || (typeof item.product === 'object' ? item.product?.categoryId : '') || 'unclassified';
         const category = categoryById.get(categoryId);
         const categoryName = category?.name || 'Otros';
-        data[categoryName] = (data[categoryName] || 0) + (item.total || (item.price * item.quantity) || 0);
+        // Igual que `reportLineTotal`: el total guardado manda SOLO si es un
+        // número finito. Con `||` una línea gratis (total 0) recaía en
+        // price×quantity y la categoría mostraba dinero que no se cobró.
+        const storedTotal = Number(item.total);
+        const lineValue = Number.isFinite(storedTotal)
+          ? storedTotal
+          : (Number(item.price) || 0) * (Number(item.quantity) || 0);
+        data[categoryName] = (data[categoryName] || 0) + lineValue;
       });
     });
+    // Sin tope aquí: el gráfico ya limita su vista («Top Categorías») y los
+    // porcentajes deben calcularse sobre TODAS las categorías, no sobre un
+    // recorte silencioso que inflaba al 100% las primeras.
     return Object.entries(data)
       .map(([name, value]) => ({ name, value }))
-      .sort((a, b) => b.value - a.value)
-      .slice(0, 5);
+      .sort((a, b) => b.value - a.value);
   }, [validSalesTransactions, productById, categoryById]);
 
   const hourData = useMemo(() => {

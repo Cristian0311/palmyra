@@ -90,6 +90,13 @@ export interface CartItem {
 }
 
 export interface Payment {
+  /**
+   * Clave de la fila en `sale_payments`. Nace al cobrar y sobrevive a la
+   * sincronización: sin ella cada ruta de escritura inventaba la suya (el RPC un
+   * uuid, el journal un id posicional hasheado) y el mismo cobro quedaba
+   * duplicado en la nube.
+   */
+  id?: string;
   currencyCode: 'CUP' | 'USD' | 'EUR' | 'MN';
   amount: number; // Monto pagado en esa moneda
   exchangeRate: number; // Tasa de cambio al momento de la venta
@@ -269,6 +276,10 @@ export interface CashRegisterSession {
   deletedAt?: string;
   deletedBy?: string;
   deleteReason?: string;
+  /** Anulado en la nube (lápida descargada), no una cancelación local. */
+  cloudVoided?: boolean;
+  /** Fila de apoyo creada solo para mostrar tickets cuyo turno no existe. */
+  recovered?: boolean;
 }
 
 export interface CashMovement {

@@ -8,10 +8,13 @@ import type {
   Transaction,
   User,
 } from '../../../types';
+import { getCompletedTransactionsForSession } from '../../../modules/reports/utils/reportSessionCalculations';
 
 export type ClosureReceiptDependencies = {
   receiptConfig: ReceiptConfig;
   transactions: Transaction[];
+  /** Turnos completos: la imputación heredada debe ser exclusiva (Reportes hace lo mismo). */
+  allSessions?: readonly CashRegisterSession[];
   products: Product[];
   currencies: Currency[];
   branches: Branch[];
@@ -25,9 +28,12 @@ export type ClosureReceiptDependencies = {
 };
 
 export function getClosureReceiptLines(session: CashRegisterSession, deps: ClosureReceiptDependencies): string[] {
-  const { receiptConfig, transactions, products, currencies, branches, users, currentUser, salarySettlements, baseCurrency, formatMoney, formatSalaryCUP } = deps;
+  const { receiptConfig, transactions, allSessions, products, currencies, branches, users, currentUser, salarySettlements, baseCurrency, formatMoney, formatSalaryCUP } = deps;
   const companyCompensation = deps.companyCompensation || { mode: 'fixed_product' as const, percentRate: 0 };
-  const sessionTx = transactions.filter(t => t.sessionId === session.id && !t.deletedAt);
+  // Autoridad única de pertenencia: antes el papel contaba tickets anulados y
+  // `AJUSTE_` (solo filtraba `deletedAt`), así que el "TOTAL VENTAS" impreso no
+  // cuadraba con el saldo esperado de Reportes ni con el mismo turno en pantalla.
+  const sessionTx = getCompletedTransactionsForSession(session, transactions, allSessions);
   const soldMap: { [name: string]: { name: string; qty: number; total: number } } = {};
 
   sessionTx.forEach(tx => {

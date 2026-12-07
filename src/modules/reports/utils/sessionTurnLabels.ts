@@ -53,6 +53,26 @@ export function buildSessionTurnLabelMap(sessions: CashRegisterSession[]): Map<s
   return labels;
 }
 
+const STATUS_LABELS: Record<string, string> = {
+  open: 'Abierto',
+  closed: 'Cerrado',
+  cancelled: 'Anulado',
+  voided: 'Anulado',
+};
+
+/**
+ * Estado visible de un turno. Distingue los dos orígenes que antes se pintaban
+ * iguales: un turno anulado en la nube (`cloudVoided`, lápida descargada) y un
+ * turno cuya fila no existe y se reconstruyó desde sus tickets (`recovered`).
+ * Sin la distinción, el dueño leía «Cancelado» en un turno que nadie canceló en
+ * su caja y reclamaba productos que no recordaba.
+ */
+export function getSessionStatusLabel(session: Pick<CashRegisterSession, 'status' | 'cloudVoided' | 'recovered'>): string {
+  if (session.recovered) return 'Recuperado';
+  const base = STATUS_LABELS[String(session.status || '').toLowerCase()] || String(session.status || '-');
+  return session.cloudVoided ? `${base} (nube)` : base;
+}
+
 /** Etiqueta para una sesión suelta; nunca devuelve el id/UUID de la sesión. */
 export function getSessionTurnLabel(session: CashRegisterSession, labels?: TurnLabelMap): string {
   const mapped = labels?.get(session.id);

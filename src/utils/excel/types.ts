@@ -12,6 +12,13 @@ export interface ExcelExportData {
   businessName?: string;
   transactions: import('../../types').Transaction[];
   cashSessions: import('../../types').CashRegisterSession[];
+  /**
+   * Turnos conciliados COMPLETOS (sin el filtro de pantalla). La adjudicación de
+   * los tickets heredados debe decidirse contra todos los turnos: con la lista
+   * filtrada, el dueño real puede estar fuera del filtro y el Excel asignaba el
+   * ticket al turno equivocado o lo descartaba.
+   */
+  allSessions?: import('../../types').CashRegisterSession[];
   salarySettlements: import('../../types').SalarySettlement[];
   products: import('../../types').Product[];
   categories: import('../../types').Category[];

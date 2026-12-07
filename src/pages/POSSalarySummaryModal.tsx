@@ -2,11 +2,13 @@ import { useEffect } from "react";
 import { Search, Wifi, WifiOff, RefreshCw, Plus, Minus, CreditCard, Receipt, Trash2, ShoppingCart, ShieldCheck, DollarSign, Banknote, QrCode, ArrowLeftRight, UserPlus, X, Lock, Unlock, Camera, AlertCircle, TrendingUp, Wallet, MessageSquare, Mail, HelpCircle, Calculator, ArrowRight, Package, User, RotateCcw, Printer, Bluetooth, Usb, Smartphone, Send, Copy, Check, CheckCircle, Share2, Store, ChevronDown, ChevronUp, Filter } from "lucide-react";
 import { formatMoney } from "../modules/pos/utils/paymentMath";
 import { findSessionEmployeeUser } from "../services/employeeCompensation";
+import { getCompletedTransactionsForSession } from "../modules/reports/utils/reportSessionCalculations";
+import { getSessionTurnLabel } from "../modules/reports/utils/sessionTurnLabels";
 
 type ModalProps = Record<string, any>;
 
 export default function POSSalarySummaryModal(props: ModalProps) {
-  const { activeTransactions, bankCards, bankTransactions, baseCurrency, companyCompensation, currentUser, formatSalaryCUP, handlePrintClosureThermal, lastClosedSession, navigate, products, salarySettlements, setShowSalarySummary, showSalarySummary, users } = props;
+  const { activeTransactions, bankCards, bankTransactions, baseCurrency, cashSessions, closureTurnLabel, companyCompensation, currentUser, formatSalaryCUP, handlePrintClosureThermal, lastClosedSession, navigate, products, salarySettlements, setShowSalarySummary, showSalarySummary, users } = props;
   useEffect(() => {
     if (!showSalarySummary) return;
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -46,15 +48,13 @@ export default function POSSalarySummaryModal(props: ModalProps) {
             {/* Scrollable Body */}
             <div className="flex-1 overflow-y-auto custom-scrollbar p-3.5 sm:p-4 space-y-2.5 text-left">
               {(() => {
-                const sessionOpenMs = new Date(lastClosedSession.openedAt).getTime();
-                const sessionCloseMs = lastClosedSession.closedAt ? new Date(lastClosedSession.closedAt).getTime() : Infinity;
-                const sessionTransactions = activeTransactions.filter(t => {
-                  if (t.deletedAt || t.status !== 'completed' || String(t.notes || '').startsWith('AJUSTE_')) return false;
-                  if (t.sessionId === lastClosedSession.id) return true;
-                  if (t.sessionId || t.branchId !== lastClosedSession.branchId) return false;
-                  const txTime = new Date(t.date).getTime();
-                  return Number.isFinite(txTime) && txTime >= sessionOpenMs && txTime <= sessionCloseMs;
-                });
+                // Misma selección de tickets que el comprobante impreso, el
+                // arqueo y Reportes: la nómina no puede discutirle al turno.
+                const sessionTransactions = getCompletedTransactionsForSession(
+                  lastClosedSession,
+                  activeTransactions,
+                  cashSessions,
+                );
 
                 const employee = findSessionEmployeeUser(lastClosedSession, users, lastClosedSession.workerName) || (!lastClosedSession.employeeId && currentUser?.id === lastClosedSession.userId ? currentUser : undefined);
                 const settlement = salarySettlements.find(s => s.sessionId === lastClosedSession.id);

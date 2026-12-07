@@ -4,6 +4,22 @@ import type { SessionDiscrepancyInfo } from './getSessionDiscrepancyInfo';
 type MoneyFormatter = (amount: number, currencyCode?: string) => string;
 type LineFormatter = (label: string, value: string | number, width?: number) => string;
 
+/**
+ * La pantalla agrupa en hora cubana; imprimir con la zona horaria del equipo
+ * podía fechar el cierre un día distinto al que muestra el reporte.
+ */
+function havanaDate(value?: string | Date | null): string {
+  const date = new Date(value ?? NaN);
+  if (!Number.isFinite(date.getTime())) return '-';
+  return date.toLocaleDateString('es-CU', { timeZone: 'America/Havana', day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+function havanaTime(value?: string | Date | null): string {
+  const date = new Date(value ?? NaN);
+  if (!Number.isFinite(date.getTime())) return '-';
+  return date.toLocaleTimeString('es-CU', { timeZone: 'America/Havana', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+}
+
 type ShiftPayrollItem = {
   baseSalary: number;
   commissions: number;
@@ -30,21 +46,32 @@ export function buildShiftReceiptLines(
   const validTransactions = transactions.filter(tx =>
     tx.status === 'completed' && !tx.deletedAt && !String(tx.notes || '').startsWith('AJUSTE_')
   );
-  const totalSales = validTransactions.reduce((sum, tx) => sum + (tx.total || 0), 0);
-  const totalItems = validTransactions.reduce((sum, tx) => sum + (tx.items || []).reduce((s, i) => s + (i.quantity || 0), 0), 0);
+  // Misma base que la pantalla (`summarizeReportSales`): solo importes positivos.
+  const totalSales = validTransactions.reduce((sum, tx) => sum + Math.max(0, Number(tx.total) || 0), 0);
+  const totalItems = validTransactions.reduce((sum, tx) => sum + (tx.items || []).reduce((s, i) => s + (Number(i.quantity) || 0), 0), 0);
   const grouped: {[key: string]: {name: string; quantity: number; total: number}} = {};
 
   validTransactions.forEach(tx => {
     (tx.items || []).forEach(item => {
       const prodObj = typeof item.product === 'object' ? item.product : products.find(p => p.id === (item.product as unknown as string));
-      const name = prodObj?.name || getProductName(item.product);
-      if (!grouped[name]) grouped[name] = { name, quantity: 0, total: 0 };
-      grouped[name].quantity += item.quantity || 0;
+      // Agrupar por producto+variante (como el detalle del turno), no por nombre:
+      // dos variantes del mismo perfume no deben fundirse en una sola línea.
+      const productId = typeof item.product === 'string' ? item.product : prodObj?.id || String(item.product ?? '');
+      const variant = item.variantLabel || '';
+      const rawName = prodObj?.name || getProductName(item.product);
+      // «Sin nombre» cabe en las 16 columnas del ticket; la etiqueta larga se
+      // truncaba y salía ilegible («Sin nombre en ca»).
+      const name = rawName === productId ? 'Sin nombre' : rawName;
+      const key = JSON.stringify([productId, variant]);
+      if (!grouped[key]) grouped[key] = { name: variant ? `${name} ${variant}` : name, quantity: 0, total: 0 };
+      grouped[key].quantity += Number(item.quantity) || 0;
+      // El total guardado de la línea manda; price×quantity solo si no existe
+      // (descuentos y ediciones de precio quedan reflejados como en pantalla).
       const fallbackPrice = Number(item.price ?? prodObj?.price ?? 0) || 0;
       const lineTotal = typeof item.total === 'number' && Number.isFinite(item.total)
         ? item.total
         : fallbackPrice * (Number(item.quantity) || 0);
-      grouped[name].total += lineTotal;
+      grouped[key].total += lineTotal;
     });
   });
 
@@ -53,8 +80,8 @@ export function buildShiftReceiptLines(
     `CENTER|${(branchName || 'Sucursal Principal').toUpperCase()}`,
     "CENTER|BOLD|CIERRE DE TURNO",
     "---",
-    format58mmLine("FECHA:", new Date(session.closingDate || session.closedAt || session.openedAt).toLocaleDateString(), 32),
-    format58mmLine("HORA:", new Date(session.closingDate || session.closedAt || session.openedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), 32),
+    format58mmLine("FECHA:", havanaDate(session.closingDate || session.closedAt || session.openedAt), 32),
+    format58mmLine("HORA:", havanaTime(session.closingDate || session.closedAt || session.openedAt), 32),
     format58mmLine("TURNO:", sequentialTurn, 32),
     format58mmLine("TRABAJADOR:", workerName.slice(0, 18), 32),
     "---",
@@ -103,8 +130,8 @@ export function buildDiscrepancyReceiptLines(
     "CENTER|BOLD|AUDITORIA DE DESCUADRE",
     "CENTER|CIERRE FORZADO DE CAJA",
     "---",
-    format58mmLine("FECHA:", new Date(session.closingDate || session.closedAt || session.openedAt).toLocaleDateString(), 32),
-    format58mmLine("HORA:", new Date(session.closingDate || session.closedAt || session.openedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), 32),
+    format58mmLine("FECHA:", havanaDate(session.closingDate || session.closedAt || session.openedAt), 32),
+    format58mmLine("HORA:", havanaTime(session.closingDate || session.closedAt || session.openedAt), 32),
     format58mmLine("TURNO:", sequentialTurn, 32),
     format58mmLine("CAJERO:", workerName.slice(0, 18), 32),
     "---",
@@ -149,8 +176,8 @@ export function buildCashMovementReceiptLines(
     `CENTER|${movement.branchName.toUpperCase()}`,
     `CENTER|BOLD|VALE DE ${movement.type === 'income' ? 'INGRESO (ENTRADA)' : 'EGRESO (GASTO)'}`,
     "---",
-    format58mmLine("FECHA:", new Date(movement.date).toLocaleDateString(), 32),
-    format58mmLine("HORA:", new Date(movement.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), 32),
+    format58mmLine("FECHA:", havanaDate(movement.date), 32),
+    format58mmLine("HORA:", havanaTime(movement.date), 32),
     format58mmLine("TURNO:", movement.turnLabel, 32),
     format58mmLine("CAJERO:", movement.workerName.slice(0, 18), 32),
     "---",
@@ -178,8 +205,8 @@ export function buildTransferReceiptLines(
   },
 ): string[] {
   const { businessName, userName, fromBranchName, toBranchName, width, format58mmLine } = deps;
-  const dateStr = new Date(transfer.date).toLocaleDateString('es-CU');
-  const timeStr = new Date(transfer.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const dateStr = havanaDate(transfer.date);
+  const timeStr = havanaTime(transfer.date);
   const cols = width === '58mm' ? 32 : 48;
   return [
     "CENTER|BOLD|" + businessName,

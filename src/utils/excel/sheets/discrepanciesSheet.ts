@@ -1,4 +1,5 @@
 import type { ExcelExportData } from "../types";
+import { getCompletedTransactionsForSession } from '../../../modules/reports/utils/reportSessionCalculations';
 
 interface DiscrepancyDetail {
   currencyCode: string;
@@ -9,24 +10,11 @@ interface DiscrepancyDetail {
 }
 
 export function generateDiscrepanciesSheet(data: ExcelExportData): any[][] {
-  const { cashSessions = [], transactions = [], branches = [], baseCurrency, currencies = [] } = data;
+  const { cashSessions = [], allSessions = [], transactions = [], branches = [], baseCurrency, currencies = [] } = data;
   const baseCode = baseCurrency?.code || 'CUP';
   const branchById = new Map(branches.map(branch => [branch.id, branch]));
   const rateByCode = new Map<string, number>(currencies.map(currency => [currency.code, Number(currency.rateToBase) || 1]));
   const rateFor = (code: string): number => (code === baseCode ? 1 : rateByCode.get(code) || 1);
-
-  const transactionsBySession = new Map<string, typeof transactions>();
-  // Tickets heredados sin sessionId: se imputan al turno por sucursal y ventana,
-  // igual que el cálculo de la app. Antes se ignoraban y el Excel mostraba un
-  // esperado distinto al de la auditoría en pantalla.
-  const unlinkedTransactions: typeof transactions = [];
-  for (const transaction of transactions) {
-    if (transaction?.status !== 'completed' || transaction.deletedAt || String(transaction.notes || '').startsWith('AJUSTE_')) continue;
-    if (!transaction.sessionId) { unlinkedTransactions.push(transaction); continue; }
-    const bucket = transactionsBySession.get(transaction.sessionId);
-    if (bucket) bucket.push(transaction);
-    else transactionsBySession.set(transaction.sessionId, [transaction]);
-  }
 
   const rows: any[][] = [
     [
@@ -54,15 +42,11 @@ export function generateDiscrepanciesSheet(data: ExcelExportData): any[][] {
     const details: DiscrepancyDetail[] = [...(session.discrepancyDetails || [])];
 
     if (details.length === 0 && session.status === 'closed' && session.closingBalances && session.closingBalances.length > 0) {
-      const openedAt = new Date(session.openedAt).getTime();
-      const closedAt = session.closedAt ? new Date(session.closedAt).getTime() : Infinity;
-      const sessionTransactions = [
-        ...(transactionsBySession.get(session.id) || []),
-        ...unlinkedTransactions.filter(transaction => {
-          const at = new Date(transaction.date).getTime();
-          return transaction.branchId === session.branchId && Number.isFinite(at) && at >= openedAt && at <= closedAt;
-        }),
-      ];
+      // Mismo cálculo que la pantalla: tickets estancados + heredados con dueño
+      // determinista exclusivo. El bucket manual por ventana prestaba tickets
+      // entre turnos solapados y el esperado del Excel descuadraba con la
+      // auditoría.
+      const sessionTransactions = getCompletedTransactionsForSession(session, transactions, allSessions);
       const normalizeMethod = (method: string): 'cash' | 'transfer' =>
         method === 'transfer' || method === 'bank_transfer' ? 'transfer' : 'cash';
       const expected: { currencyCode: string; method: 'cash' | 'transfer'; amount: number }[] = [

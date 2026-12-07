@@ -6,6 +6,7 @@ import {
 import { cn } from "../lib/utils";
 import type { Currency, Transaction } from "../types";
 import { calculateExpectedBalances } from "../services/cash/expectedCash";
+import { getCompletedTransactionsForSession } from "../modules/reports/utils/reportSessionCalculations";
 import { getSessionTurnLabel } from "../modules/reports/utils/sessionTurnLabels";
 
 type ModalProps = {
@@ -51,21 +52,16 @@ export default function ReportsCloseSessionModal({
 }: ModalProps) {
   const expectedRows = useMemo(() => {
     if (!sessionToCloseModal) return [];
-    return calculateExpectedBalances(sessionToCloseModal, transactions, baseCurrency);
-  }, [sessionToCloseModal, transactions, baseCurrency]);
+    return calculateExpectedBalances(sessionToCloseModal, transactions, baseCurrency, store?.cashSessions);
+  }, [sessionToCloseModal, transactions, baseCurrency, store]);
 
   const sessionTxs = useMemo(() => {
     if (!sessionToCloseModal) return [];
-    return transactions.filter(tx => {
-      if (tx.status !== 'completed' || tx.deletedAt) return false;
-      if (String(tx.notes || '').startsWith('AJUSTE_')) return false;
-      if (tx.sessionId) return tx.sessionId === sessionToCloseModal.id;
-      if (tx.branchId !== sessionToCloseModal.branchId) return false;
-      const txTime = new Date(tx.date).getTime();
-      return txTime >= new Date(sessionToCloseModal.openedAt).getTime() &&
-        (!sessionToCloseModal.closedAt || txTime <= new Date(sessionToCloseModal.closedAt).getTime());
-    });
-  }, [transactions, sessionToCloseModal]);
+    // La ventana propia del modal duplicaba la regla de Reportes y divergía (un
+    // `session_id` vacío heredaba aquí pero no en el listado). Se usa la autoridad
+    // única para que lo que se muestra al arquear sea lo que se va a grabar.
+    return getCompletedTransactionsForSession(sessionToCloseModal, transactions, store?.cashSessions);
+  }, [transactions, sessionToCloseModal, store]);
 
   // Escape cancels the close-shift modal unless the operation is already running.
   useEffect(() => {

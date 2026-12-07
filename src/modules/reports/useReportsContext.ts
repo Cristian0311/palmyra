@@ -17,6 +17,8 @@ import type {
   InventoryTransfer,
 } from '../../types';
 
+const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 type Params = {
   transactions: Transaction[];
   cashSessions: CashRegisterSession[];
@@ -195,10 +197,16 @@ export function useReportsContext({
   const getProductName = (itemProduct: unknown) => {
     if (!itemProduct) return 'Desconocido';
     if (typeof itemProduct === 'string') {
-      return productById.get(itemProduct)?.name || itemProduct;
+      const known = productById.get(itemProduct)?.name;
+      if (known) return known;
+      // Un UUID nunca es un nombre: las líneas cuyo producto se archivió o cuyo
+      // catálogo llegó parcial pintaban la clave primaria en el reporte y en el
+      // papel. Un código legible (SKU, `P-0042`) sí se muestra.
+      return UUID_TEXT.test(itemProduct) ? 'Producto fuera del catálogo' : itemProduct;
     }
-    const product = itemProduct as { name?: string };
-    return product.name || 'Desconocido';
+    const product = itemProduct as { id?: unknown; name?: string };
+    if (product.name) return product.name;
+    return typeof product.id === 'string' && UUID_TEXT.test(product.id) ? 'Producto fuera del catálogo' : 'Desconocido';
   };
 
   return {

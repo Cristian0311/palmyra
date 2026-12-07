@@ -36,6 +36,8 @@ type SessionDiscrepancyDependencies = {
   baseCurrency: Currency;
   transactions: Transaction[];
   products: Product[];
+  /** Turnos completos: la imputación heredada debe ser exclusiva, igual que el detalle del turno. */
+  allSessions?: readonly CashRegisterSession[];
 };
 
 const emptyInfo = (session: CashRegisterSession, isForcedClose = false): SessionDiscrepancyInfo => ({
@@ -57,7 +59,7 @@ export function getSessionDiscrepancyInfo(
   session: CashRegisterSession,
   deps: SessionDiscrepancyDependencies,
 ): SessionDiscrepancyInfo | null {
-  const { currencies, salarySettlements, baseCurrency, transactions, products } = deps;
+  const { currencies, salarySettlements, baseCurrency, transactions, products, allSessions } = deps;
 
   // Un faltante histórico se valora con la tasa registrada al cerrar la caja;
   // usar la tasa de hoy hacía que el reporte cambiara de un día para otro.
@@ -98,7 +100,7 @@ export function getSessionDiscrepancyInfo(
     return null;
   }
 
-  const expected = calculateExpectedBalances(session, transactions, baseCurrency);
+  const expected = calculateExpectedBalances(session, transactions, baseCurrency, allSessions);
   const details = buildDiscrepancyDetails(expected, session.closingBalances);
 
   if (details.length === 0 && !session.isForcedClose && !session.hasDiscrepancy) return null;

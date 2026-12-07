@@ -13,14 +13,14 @@ import {
 } from '../../services/supabaseSync';
 import { getSupabaseCredentials } from '../../lib/supabase';
 import { loadSaaSContext, signInSaaSAccount, signOutSaaSAccount } from '../../services/saas';
-import { getOfflineQueue, enqueueOfflineItem, removeFromOfflineQueue, waitForOfflineQueueReady } from '../../services/offlineQueue';
+import { getOfflineQueue, enqueueOfflineItem, removeFromOfflineQueue, waitForOfflineQueueReady, isOfflineQueueHydrated } from '../../services/offlineQueue';
 import { areSemanticallyEqual } from '../../utils/textUtils';
 import { localStateStorage, clearLocalStateStorage, flushLocalStateStorage, readLocalStateStorage } from '../../services/localStateStorage';
 import { getPalmyraScopedStorageKey, getPalmyraLocalScope } from '../../services/localScope';
 import { setCanonicalInventoryQuantity, validateTransferStock } from '../utils/inventoryTransforms';
 import { buildLocalVoidTransactionPatch } from '../utils/localVoidTransaction';
 import { buildLocalCompletedSalePatch } from '../utils/localCompletedSale';
-import { replaceRemoteRecords } from '../utils/replaceRemoteRecords';
+import { replaceRemoteRecords, keepLocalBusinessDate, keepLocalItemNames } from '../utils/replaceRemoteRecords';
 import { calculateExpectedCashBase } from '../../services/cash/expectedCash';
 import { removeFromOfflineQueueByAction, removeFromOfflineQueueByTransactionId } from '../../services/offlineQueue/outboxUtils';
 import {
@@ -33,7 +33,7 @@ import {
 } from '../../services/fiscal/ncfLocal';
 import type { AppState } from '../storeTypes';
 import { buildSupabaseSyncState } from '../utils/buildSupabaseSyncState';
-import { mergeById, mergeUnique } from '../utils/syncMerges';
+import { mergeById, mergeUnique, applySessionBusinessDate } from '../utils/syncMerges';
 import {
   collectPendingCashSessionIds,
   collectPendingInventoryKeys,
@@ -64,6 +64,8 @@ let bootstrapInFlight: Promise<boolean> | null = null;
 /** Sincronización completa en vuelo: dos llamadas no deben aplicar snapshots cruzados. */
 let syncInFlight: Promise<SyncResult> | null = null;
 let historyCursor: string | null = null;
+/** Componente `id` del cursor de historial: keyset por tupla (fecha, id). */
+let historyCursorId: string | null = null;
 let historyExhausted = false;
 
 /** Éxito del arranque POR EMPRESA: una empresa nunca valida la caché de otra. */
@@ -180,19 +182,21 @@ export function mergeBootstrapSnapshot(d: any, state: AppState, report?: Bootstr
   });
   const loaded = (key: string) => sectionLoaded(report, key);
 
-  const mergedTransactions = (() => {
-    if (!loaded('sales')) return state.transactions || [];
-    const map = new Map<string, Transaction>();
-    for (const tx of state.transactions || []) map.set(String(tx.id), tx);
-    for (const tx of d.transactions || []) {
-      const key = String(tx.id);
-      const local: any = map.get(key);
-      const remoteId = local?.remoteId ? String(local.remoteId) : '';
-      if (local && (local.offlinePending === true || pendingTransactions.has(key) || (remoteId && pendingTransactions.has(remoteId)))) continue;
-      map.set(key, tx);
-    }
-    return Array.from(map.values());
-  })();
+  // Lápidas de anulación (1.3.31): VENTAS anuladas en la nube. La descarga
+  // normal excluye `status='voided'`, así que sin esta lista una venta anulada
+  // en otro dispositivo quedaba viva para siempre en este equipo. Los TURNOS
+  // anulados ya no se purgan: se descargan como filas reales (estado + fechas)
+  // para que sus tickets mantengan el turno verdadero y Reportes deje de
+  // sintetizar un turno fantasma distinto en cada refresco.
+  const tombstones = (d.voidedTombstones && d.voidedTombstones.ok === true) ? d.voidedTombstones : null;
+  const voidedSaleKeys = new Set<string>([
+    ...((tombstones?.saleIds || []) as string[]).map(String),
+    ...((tombstones?.ticketIds || []) as string[]).map(String),
+  ]);
+  // La cola durable ya está cargada: un flag `offlinePending` sin item en cola
+  // es reliquia de una venta ya reenviada (useStore solo lo activa, nunca lo
+  // borra al recargar) y deja de blindar la copia local contra la nube.
+  const queueHydrated = isOfflineQueueHydrated();
 
   const mergedCashSessions = (() => {
     if (!loaded('cashSessions')) return state.cashSessions || [];
@@ -201,11 +205,126 @@ export function mergeBootstrapSnapshot(d: any, state: AppState, report?: Bootstr
     for (const session of d.cashSessions || []) {
       const key = String(session.id);
       const local: any = map.get(key);
-      // Un cierre local nunca se reabre por un snapshot retrasado.
-      if (local && (pendingSessions.has(key) || (local.status === 'closed' && session.status === 'open'))) continue;
+      const localVoided = local && (local.status === 'voided' || local.status === 'cancelled');
+      const remoteVoided = session.status === 'voided' || (session as any).status === 'cancelled';
+      // Un cierre local nunca se reabre por un snapshot retrasado, y un turno
+      // anulado en este equipo no se "revive" porque la nube aún lo muestre
+      // cerrado (la anulación pudo no haber llegado todavía).
+      if (local && (
+        pendingSessions.has(key) ||
+        (local.status === 'closed' && session.status === 'open') ||
+        (localVoided && !remoteVoided)
+      )) continue;
       map.set(key, session);
     }
     return Array.from(map.values());
+  })();
+
+  const mergedTransactions = (() => {
+    if (!loaded('sales')) return state.transactions || [];
+    const map = new Map<string, Transaction>();
+    for (const tx of state.transactions || []) map.set(String(tx.id), tx);
+
+    // Doble identidad (1.3.30/1.3.31): la descarga clavea por
+    // `metadata.ticket_id || sales.id`. Si el RPC que escribe el ticket_id
+    // falló en silencio, la copia local (id legible, remoteId uuid) y la copia
+    // remota (id uuid) conviven: el ticket aparece dos veces o con las líneas
+    // recortadas en uno de los dos. Se resuelven ambos alias al colocar la
+    // fila descargada.
+    const localKeyByRemoteId = new Map<string, string>();
+    for (const [key, tx] of map) {
+      const rid = (tx as any)?.remoteId ? String((tx as any).remoteId) : '';
+      if (rid) localKeyByRemoteId.set(rid, key);
+    }
+    const isPendingTx = (tx: any): boolean => {
+      if (!tx) return false;
+      const key = String(tx.id ?? '');
+      const rid = tx.remoteId ? String(tx.remoteId) : '';
+      return pendingTransactions.has(key) || (!!rid && pendingTransactions.has(rid));
+    };
+
+    const downloadedIds = new Set<string>();
+    const downloadedRemoteIds = new Set<string>();
+    for (const tx of d.transactions || []) {
+      const key = String(tx.id);
+      const remoteId = (tx as any).remoteId ? String((tx as any).remoteId) : '';
+      downloadedIds.add(key);
+      if (remoteId) downloadedRemoteIds.add(remoteId);
+
+      const aliasKey = remoteId && remoteId !== key ? localKeyByRemoteId.get(remoteId) : undefined;
+      const local: any = map.get(key) ?? (aliasKey ? map.get(aliasKey) : undefined);
+      if (isPendingTx(tx) || isPendingTx(local)) continue;
+      // El anulado local manda sobre la copia viva descargada: una reescritura
+      // tardía del reenvío no debe resucitar el ticket en este equipo.
+      if (local?.deletedAt) continue;
+      // Ventas sin reenviar de verdad (aún en cola o cola sin hidratar) no se
+      // pisan; con la cola cargada, el flag huérfano cede ante la nube.
+      if (local && local.offlinePending === true && !queueHydrated) continue;
+
+      let incoming: any = keepLocalItemNames(keepLocalBusinessDate(tx as any, local as any) ?? tx, local as any);
+      // La fecha de negocio del turno se propaga a la venta (el cloud solo la
+      // guarda en el turno cuando el arqueo fue retroactivo): sin esto, cada
+      // arranque devolvía los tickets atrasados a su día de captura y el
+      // reporte los mostraba "saltando" de turno/día.
+      if (incoming && !incoming.businessDate && incoming.sessionId) {
+        const session = (d.cashSessions || []).find((s: any) => String(s.id) === String(incoming.sessionId));
+        if (session?.businessDate) incoming = { ...incoming, businessDate: session.businessDate };
+      }
+      // Identidad de turno: un ticket ya estancado localmente NO se suelta
+      // porque la descarga no traiga `cash_session_id` (el RPC no lo persistió
+      // o la ventana llegó parcial). Soltarlo lo entregaba a la imputación por
+      // ventana y lo hacía cambiar de turno —y de productos visibles— entre
+      // refrescos, que es exactamente el reclamo del dueño.
+      if (incoming && !incoming.sessionId && local?.sessionId) {
+        incoming = { ...incoming, sessionId: local.sessionId };
+      }
+      if (aliasKey && aliasKey !== key) map.delete(aliasKey);
+      map.set(key, incoming);
+    }
+
+    // Lápidas: tickets anulados en la nube. Se MARCAN con `deletedAt` (misma
+    // convención que localVoidTransaction) en vez de borrarse: Reportes ya los
+    // filtra, el almacén conserva la auditoría y una recuperación posterior
+    // (levantar la anulación en la nube) reconverge sin datos inventados.
+    if (voidedSaleKeys.size) {
+      for (const [key, tx] of Array.from(map.entries())) {
+        const row = tx as any;
+        if (row.deletedAt) continue;
+        if (isPendingTx(row) || pendingSessions.has(String(row.sessionId || ''))) continue;
+        if (row.offlinePending === true && !queueHydrated) continue;
+        const rid = row.remoteId ? String(row.remoteId) : '';
+        if (voidedSaleKeys.has(key) || (!!rid && voidedSaleKeys.has(rid))) {
+          map.set(key, { ...row, deletedAt: new Date().toISOString(), deleteReason: 'Anulada en la nube' } as Transaction);
+        }
+      }
+    }
+
+    // Purga 2 — ausencia con ventana completa: la nube tiene TODAS las ventas
+    // de la ventana y esta fila sincronizada ya no está (borrado duro o
+    // anulación fuera del alcance de las lápidas). Solo se poda lo que alguna
+    // vez fue de la nube (remoteId) y lleva fuera de la ventana de gracia; lo
+    // local-pendiente, rechazado o recien creado se conserva.
+    const windowInfo = d.window || {};
+    if (windowInfo.salesWindowComplete === true && typeof windowInfo.sinceIso === 'string') {
+      const pruneGraceMs = 5 * 60_000;
+      const nowMs = Date.now();
+      for (const [key, tx] of Array.from(map.entries())) {
+        const row = tx as any;
+        if (row.deletedAt) continue;
+        if (row.offlinePending === true || row.syncRejected === true) continue;
+        if (isPendingTx(row) || pendingSessions.has(String(row.sessionId || ''))) continue;
+        const rid = row.remoteId ? String(row.remoteId) : '';
+        if (!rid) continue; // nunca fue de la nube: historial local antiguo
+        if (downloadedIds.has(key) || downloadedRemoteIds.has(rid)) continue;
+        const date = typeof row.date === 'string' ? Date.parse(row.date) : NaN;
+        if (!Number.isFinite(date)) continue;
+        if (row.date < windowInfo.sinceIso) continue; // fuera de la ventana
+        if (date > nowMs - pruneGraceMs) continue; // creada durante la descarga
+        map.delete(key);
+      }
+    }
+
+    return applySessionBusinessDate(Array.from(map.values()), mergedCashSessions);
   })();
 
   const mergedTransfers = (() => {
@@ -579,6 +698,7 @@ async function runBootstrap(set: StoreSet, get: StoreGet, options?: BootstrapAct
       if (bootstrapCompanyId && bootstrapCompanyId !== companyId) {
         // Cambio de empresa: los cursores y la ventana de gracia eran de otra.
         historyCursor = null;
+        historyCursorId = null;
         historyExhausted = false;
         console.info('[PALMYRA] Arranque: empresa activa cambiada; se descarta el estado de sincronización anterior.');
       }
@@ -590,6 +710,11 @@ async function runBootstrap(set: StoreSet, get: StoreGet, options?: BootstrapAct
       if (!force && Date.now() - lastPullMomentMs(companyId) < BOOTSTRAP_COOLDOWN_MS) return false;
 
       const before = get();
+      // La cola durable debe estar cargada ANTES del merge: el blindaje de una
+      // venta `offlinePending` solo es legítimo si su item sigue realmente en
+      // cola. Con la cola sin hidratar, ese blindaje no se levanta nunca y la
+      // copia local vieja (a veces recortada) gana para siempre a la nube.
+      await waitForOfflineQueueReady().catch(() => {});
       const { data, report } = await loadBootstrapData({
         supabase: options?.supabase,
         tenant: { companyId },
@@ -617,7 +742,26 @@ async function runBootstrap(set: StoreSet, get: StoreGet, options?: BootstrapAct
       const anySection = Object.values(report.sections).some(entry => entry.ok);
       if (report.ok) {
         bootstrapSuccessByCompany.set(companyId, Date.now());
-        historyCursor = null;
+        // Ventana truncada (tope de ventas alcanzado): el cursor de historial
+        // debe arrancar en la venta MÁS ANTIGUA DESCARGADA, no en null. Con
+        // null, el "cargar más" cortaba por la venta local más vieja (que puede
+        // ser anterior a la ventana) y la franja truncada del medio no se
+        // descargaba jamás: tickets desaparecidos entre páginas.
+        const salesStatus = report.sections?.sales;
+        const salesLimit = Number((data as any)?.window?.salesLimit || 0);
+        const windowTruncated = salesStatus?.ok === true && salesLimit > 0 && Number(salesStatus.rows || 0) >= salesLimit;
+        if (windowTruncated) {
+          let oldestDownloaded: Transaction | null = null;
+          for (const tx of data.transactions || []) {
+            if (typeof tx?.date !== 'string' || !tx.date) continue;
+            if (!oldestDownloaded || tx.date < oldestDownloaded.date) oldestDownloaded = tx;
+          }
+          historyCursor = oldestDownloaded?.date || null;
+          historyCursorId = oldestDownloaded?.remoteId ? String(oldestDownloaded.remoteId) : null;
+        } else {
+          historyCursor = null;
+          historyCursorId = null;
+        }
         historyExhausted = false;
         recordSyncMoment('pull');
       }
@@ -817,19 +961,39 @@ export function createSyncActions(set: StoreSet, get: StoreGet): any {
     }
     if (historyExhausted) return { added: 0, hasMore: false };
     const beforeIso = historyCursor || oldestTransactionIso(get().transactions || []);
+    // El cursor en tupla solo vale si lo puso el arranque (venta descargada
+    // más antigua). Partiendo de la venta local no conocemos el id remoto.
+    const beforeId = historyCursor ? historyCursorId : null;
     try {
-      const page = await pullSalesHistoryPage({ beforeIso, limit: options?.limit ?? HISTORY_PAGE_DEFAULT_LIMIT });
+      const page = await pullSalesHistoryPage({
+        beforeIso,
+        beforeId,
+        limit: options?.limit ?? HISTORY_PAGE_DEFAULT_LIMIT,
+      });
       historyCursor = page.nextBefore || beforeIso;
+      historyCursorId = page.nextBeforeId || null;
       historyExhausted = !page.hasMore;
       if (!page.transactions.length) return { added: 0, hasMore: false };
       set((state) => {
         const protectedIds = collectPendingTransactionIds(getOfflineQueue());
         const map = new Map<string, Transaction>();
         for (const tx of state.transactions || []) map.set(String(tx.id), tx);
+        // Antíndice de ids remotos: la misma venta puede llegar claveada por
+        // ticket_id localmente y por uuid remoto (o al revés). Sin esto, la
+        // página de historial duplicaba el ticket bajo el segundo id.
+        const knownRemoteIds = new Set<string>();
+        for (const tx of map.values()) {
+          const rid = (tx as any)?.remoteId ? String((tx as any).remoteId) : '';
+          if (rid) knownRemoteIds.add(rid);
+        }
         for (const tx of page.transactions) {
           const key = String(tx.id);
-          if (map.has(key) || protectedIds.has(key)) continue;
+          const rid = (tx as any).remoteId ? String((tx as any).remoteId) : '';
+          if (map.has(key)) continue;
+          if (protectedIds.has(key) || (rid && protectedIds.has(rid))) continue;
+          if (rid && knownRemoteIds.has(rid)) continue;
           map.set(key, tx);
+          if (rid) knownRemoteIds.add(rid);
         }
         return { transactions: Array.from(map.values()) };
       });

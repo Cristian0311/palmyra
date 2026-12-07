@@ -136,7 +136,7 @@ function legacyState() {
         },
         {
           id: "t2",
-          companyId: "co-2",
+          companyId: "co-1",
           branchId: "b2",
           userId: "u2",
           date: "2026-02-02T10:00:00.000Z",
@@ -293,7 +293,7 @@ test("las líneas sin id usan el índice y heredan deleted_at, versión y empres
         ],
       },
     },
-    META
+    { ...META, companyId: "co-9" }
   );
 
   assert.deepEqual(batches.sale_items!.map((row) => row.id), ["t-del:item:0", "t-del:item:line-2"]);
@@ -421,15 +421,37 @@ test("las filas hijas cumplen assertLocalRow", () => {
   }
 });
 
-test("respeta company_id, version, deleted_at y fechas ya presentes en la fila", () => {
+test("respeta version, deleted_at y fechas ya presentes en la fila", () => {
   const { batches } = importLegacyState(legacyState(), META);
   const sale = batches.sales!.find((row) => row.id === "t2") as LocalRow;
 
-  assert.equal(sale.company_id, "co-2");
+  assert.equal(sale.company_id, "co-1");
   assert.equal(sale.version, 3);
   assert.equal(sale.updated_at, META.now);
   assert.equal(sale.deleted_at, "2026-02-03T10:00:00.000Z");
   assert.equal((sale.total as number), 250.5);
+});
+
+test("descarta filas selladas con otra empresa e informa el conteo", () => {
+  const { batches, report } = importLegacyState(
+    {
+      state: {
+        branches: [
+          { id: "w-propia", companyId: "co-1", name: "Propia" },
+          { id: "w-ajena", companyId: "co-2", name: "De otro inquilino" },
+        ],
+        // Un id ajeno llegó a la nube bajo su dueño real: reenviarlo bajo esta
+        // empresa muere con company_id_immutable y arrastra hijos en cascada.
+        cashSessions: [{ id: "s-ajena", companyId: "co-2", branchId: "w-ajena", status: "open" }],
+      },
+    },
+    META
+  );
+
+  assert.deepEqual(batches.warehouses!.map((row) => row.id), ["w-propia"]);
+  assert.equal(batches.cash_sessions, undefined);
+  assert.ok(report.warnings.includes("warehouses: 1 filas de otra empresa (descartadas)"));
+  assert.ok(report.warnings.includes("cash_sessions: 1 filas de otra empresa (descartadas)"));
 });
 
 test("descarta filas sin id e informa duplicados con tabla e id", () => {

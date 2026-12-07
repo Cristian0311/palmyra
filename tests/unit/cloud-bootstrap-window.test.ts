@@ -147,13 +147,21 @@ function buildDb(salesCount: number, itemsPerSale = 0): Record<string, any[]> {
     })),
     sale_items: Array.from({ length: salesCount * itemsPerSale }, (_, k) => {
       const saleIndex = Math.floor(k / itemsPerSale);
+      // Las líneas reparten el total del ticket: con `line_total` fijo el
+      // fixture se contradecía a sí mismo (7x10 ≠ 10) y el saneo de ecos, que
+      // toma `sales.total` como ancla, recortaba justamente el sale-0.
+      const lineCount = Math.max(1, itemsPerSale);
+      const saleTotal = 10 + saleIndex;
+      const base = Math.floor(saleTotal / lineCount);
+      const remainder = saleTotal - base * lineCount;
+      const lineTotal = base + (k % itemsPerSale < remainder ? 1 : 0);
       return {
         id: `item-${String(saleIndex).padStart(4, '0')}-${String(k % itemsPerSale).padStart(2, '0')}`,
         sale_id: `sale-${saleIndex}`,
         product_id: 'prod-1',
         quantity: 1,
-        unit_price: 10,
-        line_total: 10,
+        unit_price: lineTotal,
+        line_total: lineTotal,
       };
     }),
     payments: Array.from({ length: salesCount }, (_, i) => ({
@@ -167,11 +175,12 @@ function buildDb(salesCount: number, itemsPerSale = 0): Record<string, any[]> {
       // Abierto hace 200 días: fuera de ventana pero imprescindible.
       { id: 'sess-open-old', company_id: COMPANY, status: 'open', opened_at: isoAgo(200), cash_register_id: 'reg-1', opening_amount: 100, turn_number: 7, employee_id: 'emp-1' },
       { id: 'sess-closed', company_id: COMPANY, status: 'closed', opened_at: isoAgo(2), closed_at: isoAgo(2), cash_register_id: 'reg-1', opening_amount: 50, turn_number: 8, employee_id: 'emp-1' },
-      { id: 'sess-voided', company_id: COMPANY, status: 'voided', opened_at: isoAgo(1), cash_register_id: 'reg-1', opening_amount: 0, turn_number: 9 },
+      { id: 'sess-voided', company_id: COMPANY, status: 'voided', opened_at: isoAgo(1), closed_at: isoAgo(1), cash_register_id: 'reg-1', opening_amount: 0, turn_number: 9, employee_id: 'emp-1', updated_at: isoAgo(0.5) },
     ],
     cash_movements: [
       { id: 'mov-1', company_id: COMPANY, cash_session_id: 'sess-open-old', movement_type: 'cash_in', amount: 10, created_at: isoAgo(10) },
       { id: 'mov-2', company_id: COMPANY, cash_session_id: 'sess-closed', movement_type: 'cash_out', amount: 5, created_at: isoAgo(2) },
+      { id: 'mov-3', company_id: COMPANY, cash_session_id: 'sess-voided', movement_type: 'cash_in', amount: 20, created_at: isoAgo(1) },
     ],
     transfers: [
       // Abierta vieja: entra por no estar cerrada.
@@ -347,7 +356,15 @@ test('bootstrap: presupuesto acotado, ventas limitadas y sesiones abiertas', asy
   assert.ok(open, 'el turno abierto debe llegar siempre');
   assert.equal(open!.status, 'open');
   assert.ok(String(open!.openedAt) < isoAgo(BOOTSTRAP_WINDOW_DAYS));
-  assert.ok(!data.cashSessions.some(s => s.id === 'sess-voided'));
+  // El turno anulado NO se purga: llega como LÁPIDA real (fechas, estado de
+  // dominio y movimientos) para que Reportes no sintetice un turno fantasma.
+  const voided = data.cashSessions.find(s => s.id === 'sess-voided');
+  assert.ok(voided, 'la lápida del turno anulado debe llegar a la caché');
+  assert.equal(voided!.status, 'cancelled');
+  assert.equal((voided! as any).cloudVoided, true);
+  assert.deepEqual((voided!.movements || []).map((m: any) => m.id), ['mov-3']);
+  // Su número quedó consumido: la próxima apertura no puede repetir «Turno-9».
+  assert.equal(data.lastTurnNumber, 9);
   const sessionsQuery = fake.requests.find(r => r.table === 'cash_sessions');
   assert.ok(sessionsQuery!.or.some(expr => expr.includes('status.eq.open')));
 
@@ -449,7 +466,9 @@ test('acción de arranque: cooldown sin red y errores que no tocan la caché', a
   assert.equal(afterSuccess.transactions.length, 1 + BOOTSTRAP_SALES_LIMIT);
   assert.ok(afterSuccess.transactions.some((tx: any) => tx.id === 'local-old'), 'el historial local no se purga');
   assert.ok(afterSuccess.transactions.some((tx: any) => tx.id === 'sale-0'));
-  assert.equal(afterSuccess.lastTurnNumber, 8);
+  // «Turno-9» lo tuvo el turno anulado: contar su número es lo que impide que
+  // la próxima apertura reutilice la etiqueta sobre otro turno.
+  assert.equal(afterSuccess.lastTurnNumber, 9);
   assert.ok(afterSuccess.lastSyncTime);
 
   // Repetir sin force dentro del cooldown no gasta red ni toca el estado.
@@ -470,7 +489,7 @@ test('acción de arranque: cooldown sin red y errores que no tocan la caché', a
   assert.equal(afterFailure.transactions.length, snapshot);
   assert.ok(afterFailure.transactions.some((tx: any) => tx.id === 'local-old'));
   assert.equal(afterFailure.syncResult.message, 'fallo de red simulado');
-  assert.equal(afterFailure.lastTurnNumber, 8);
+  assert.equal(afterFailure.lastTurnNumber, afterSuccess.lastTurnNumber, 'un fallo no reescribe el número consumido');
   assert.deepEqual(afterFailure.products, afterSuccess.products);
 
   // La fusión directa tampoco reabre un cierre local.

@@ -403,6 +403,16 @@ export async function waitForOfflineQueueReady(): Promise<void> {
   if (queueInitPromise) await queueInitPromise;
 }
 
+/**
+ * True cuando la cola durable ya se cargó en memoria. Mientras es false, una
+ * venta `offlinePending` puede ser un fantasma de una sesión anterior ya
+ * reenviada: el merge de arranque usa esta señal para decidir si ese flag sigue
+ * protegiendo la copia local o debe ceder ante la nube.
+ */
+export function isOfflineQueueHydrated(): boolean {
+  return queueReady;
+}
+
 function persistQueueItem(item: OfflineQueueItem): Promise<void> {
   const operation = persistenceChain.then(async () => {
     if (!queueReady && queueInitPromise) await queueInitPromise;

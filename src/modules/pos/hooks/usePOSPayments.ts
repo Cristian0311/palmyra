@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { CartItem, Currency, BankCard } from '../../../types';
 import { createPaymentMath, isCupLikeCurrency } from '../utils/paymentMath';
-import { getCartLineSubtotal } from '../utils/checkoutUtils';
+import { roundMoneyForCurrency, sumCartLineTotals } from '../utils/checkoutUtils';
 
 export type POSPaymentLine = {
   id: string;
@@ -19,11 +19,14 @@ type UsePOSPaymentsArgs = {
 };
 
 export function usePOSPayments({ cart, currencies, baseCurrency, bankCards }: UsePOSPaymentsArgs) {
-  const subtotalBase = cart.reduce((sum, item) => sum + getCartLineSubtotal(item), 0);
+  // El subtotal es la suma de las líneas ya redondeadas como las registrará el
+  // RPC (`sale_items.line_total`), no la suma exacta redondeada al final. Así el
+  // total que ve el cajero es idéntico al que queda guardado junto a los productos.
+  const subtotalBase = sumCartLineTotals(cart, baseCurrency.code);
   const taxBase = 0; // Configurable tax if needed
-  const rawTotalBase = subtotalBase + taxBase;
   const isCupBase = baseCurrency.code === 'CUP' || baseCurrency.code === 'MN';
-  const totalBase = isCupBase ? Math.round(rawTotalBase) : Math.round(rawTotalBase * 100) / 100;
+  const rawTotalBase = subtotalBase + taxBase;
+  const totalBase = roundMoneyForCurrency(rawTotalBase, baseCurrency.code);
 
   const [paymentLines, setPaymentLines] = useState<POSPaymentLine[]>([]);
   const [activePaymentLineId, setActivePaymentLineId] = useState<string | null>(null);

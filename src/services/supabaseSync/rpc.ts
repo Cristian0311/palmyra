@@ -4,6 +4,12 @@ import type { CashRegisterSession, Transaction, SalarySettlement, InventoryTrans
 import { resolveSaleEmployeeAttributionId } from '../employeeCompensation';
 import { normalizeBusinessDateYMD } from '../../utils/dateUtils';
 import {
+  buildSaleLines,
+  buildSalePayments,
+  resolveSaleCurrencyCode,
+  roundMoneyForCurrency,
+} from '../../modules/pos/utils/checkoutUtils';
+import {
   summarizeTransferBatch,
   type TransferBatchFailure,
   type TransferBatchSummary
@@ -181,34 +187,14 @@ export async function callProcessTransactionRPC(tx:Transaction){
       return String(localId);
     };
 
-    const items=await Promise.all((tx.items||[]).map(async item=>{
+    // Captura de la línea tal como la vio el cajero (precio y importe son el
+    // snapshot de la venta). La resolución canónica del producto se hace aquí;
+    // la aritmética de dinero la hace buildSaleLines para que el total del
+    // ticket sea, por construcción, la suma de sus líneas.
+    const resolvedItems = await Promise.all((tx.items||[]).map(async item=>{
       const prod=typeof item.product==='string'?null:item.product;
       const productId=await resolveCanonicalProductId(item);
-      return {
-        id:item.id,
-        product_id:productId,
-        product_name:prod?.name||null,
-        product_sku:prod?.sku||null,
-        product_barcode:prod?.barcode||null,
-        quantity:Number(item.quantity)||0,
-        price:Number(item.price??prod?.price)||0,
-        total:Number.isFinite(Number(item.total)) && Number(item.total) >= 0
-          ? Number(item.total)
-          : ((Number(item.price??prod?.price)||0)*(Number(item.quantity)||0)),
-        variant_label:item.variantLabel||null,
-        variant_id:null,
-        serial_number:item.serialNumber||null,
-        discount:0,
-        tax:0
-      };
-    }));
-
-    const payments=(tx.payments||[]).map((p:any)=>({
-      method:p.method==='transfer'?'bank_transfer':p.method||'cash',
-      currency_code:p.currencyCode||null,
-      amount:Number(p.amount)||0,
-      exchange_rate:Number(p.exchangeRate)||1,
-      reference:p.reference||null
+      return { item: { ...(item as any), product: typeof item.product === 'string' ? item.product : (prod || { id: productId }) }, productId };
     }));
 
     // Some old/offline sessions carry the shared auth account as transaction.userId.
@@ -232,17 +218,32 @@ export async function callProcessTransactionRPC(tx:Transaction){
     // second sale on retry. New tickets continue using their persisted remoteId.
     const remoteSaleId = isUuid(tx.remoteId) ? tx.remoteId : (isUuid(tx.id) ? tx.id : await stableLegacySaleUuid(companyId, String(tx.id || tx.ticketNumber || 'unknown')));
 
+    // Identidad estable de los pagos derivada del ticket LOCAL: es la misma
+    // semilla que usa el journal (`<ticketId>:pay:<índice>`) para nombrar la fila,
+    // así un reintento ya no inventa primary keys nuevas.
+    const payments = buildSalePayments(tx.payments, String(tx.id || remoteSaleId));
+    // Moneda real del ticket: la moneda con la que se cobró a tasa 1. Evita que
+    // un ticket cobrado íntegramente en CUP quede etiquetado en USD cuando el
+    // contexto del tenant viene de caché y `defaultCurrencyCode` cayó en 'USD'.
+    const saleCurrencyCode = resolveSaleCurrencyCode(payments, defaultCurrencyCode) || 'CUP';
+    const builtLines = buildSaleLines(resolvedItems.map(entry => entry.item), saleCurrencyCode);
+    const lines = builtLines.lines.map((line, index) => ({
+      ...line,
+      product_id: resolvedItems[index]?.productId || line.product_id,
+    }));
+    const linesTotal = builtLines.total;
+
     const data=await rpc('palmyra_record_sale',{
       p_sale_id:remoteSaleId,
       p_company_id:companyId,
       p_warehouse_id:tx.branchId,
       p_cash_session_id:tx.sessionId||null,
       p_user_id:saleEmployeeId,
-      p_total:Number(tx.total)||0,
-      p_currency_code:defaultCurrencyCode || 'CUP',
+      p_total: lines.length ? linesTotal : (roundMoneyForCurrency(Number(tx.total) || 0, saleCurrencyCode)),
+      p_currency_code:saleCurrencyCode,
       p_notes:tx.notes||'',
       p_customer_id:tx.customerId||null,
-      p_items:items,
+      p_items:lines,
       p_payments:payments
     });
 
@@ -251,7 +252,7 @@ export async function callProcessTransactionRPC(tx:Transaction){
       ticket_number: tx.ticketNumber || tx.id,
       ncf: tx.ncf || null,
       ncfType: tx.ncfType || null,
-      subtotal: Number(tx.subtotal) || 0,
+      subtotal: lines.length ? linesTotal : (Number(tx.subtotal) || 0),
       changeGiven: Number(tx.changeGiven) || 0,
       sellerEmployeeIds: tx.sellerEmployeeIds || [],
       businessDate: normalizeBusinessDateYMD(tx.businessDate) || null

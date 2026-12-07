@@ -2,11 +2,12 @@ import type { CashRegisterSession, Currency, Transaction } from '../../types';
 import {
   calculateExpectedCashBaseTotal,
   calculateExpectedSessionBalances,
+  collectSessionTransactions,
   hasRealDifference,
   round6,
 } from '../../modules/pos/utils/cashMath';
 
-export { hasRealDifference, round6 } from '../../modules/pos/utils/cashMath';
+export { collectSessionTransactions, hasRealDifference, round6 } from '../../modules/pos/utils/cashMath';
 
 export type ExpectedBalance = {
   currencyCode: string;
@@ -30,9 +31,10 @@ export type ExpectedDiscrepancyDetail = {
 export function calculateExpectedBalances(
   session: CashRegisterSession,
   transactions: Transaction[],
-  baseCurrency: Currency
+  baseCurrency: Currency,
+  allSessions?: readonly CashRegisterSession[]
 ): ExpectedBalance[] {
-  return calculateExpectedSessionBalances(session, transactions, session.branchId, baseCurrency, [])
+  return calculateExpectedSessionBalances(session, transactions, session.branchId, baseCurrency, [], allSessions)
     .map(row => ({
       currencyCode: String(row.currencyCode),
       method: row.method as 'cash' | 'transfer',
@@ -50,13 +52,14 @@ export function calculateExpectedBalances(
 export function calculateExpectedCashBase(
   session: CashRegisterSession,
   transactions: Transaction[],
-  currencies: Currency[]
+  currencies: Currency[],
+  allSessions?: readonly CashRegisterSession[]
 ): number {
   const baseCurrency =
     currencies.find(currency => currency.isBase) ??
     currencies[0] ??
     ({ code: 'CUP', name: 'Peso cubano', symbol: '$', rateToBase: 1, isBase: true } as Currency);
-  return calculateExpectedCashBaseTotal(session, transactions, baseCurrency, currencies);
+  return calculateExpectedCashBaseTotal(session, transactions, baseCurrency, currencies, allSessions);
 }
 
 /**

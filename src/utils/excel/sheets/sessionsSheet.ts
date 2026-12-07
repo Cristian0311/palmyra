@@ -1,20 +1,11 @@
 import type { ExcelExportData } from '../types';
+import { sessionListTotals } from '../../../components/reports/sessionListTotals';
 
 export function generateSessionsSheet(data: ExcelExportData): any[][] {
-  const { cashSessions = [], branches = [], transactions = [], baseCurrency, currencies = [] } = data;
+  const { cashSessions = [], allSessions = [], branches = [], transactions = [], baseCurrency, currencies = [] } = data;
   const baseCode = baseCurrency?.code || 'CUP';
   const branchById = new Map(branches.map(branch => [branch.id, branch]));
   const rateByCode = new Map(currencies.map(currency => [currency.code, Number(currency.rateToBase) || 1]));
-
-  const salesBySession = new Map<string, number>();
-  // Tickets sin sessionId (datos heredados) se imputan al turno por sucursal y
-  // ventana, igual que la pestaña; antes sumaban 0 en el Excel.
-  const unlinkedTransactions: typeof transactions = [];
-  for (const transaction of transactions) {
-    if (transaction?.status !== 'completed' || transaction.deletedAt || String(transaction.notes || '').startsWith('AJUSTE_')) continue;
-    if (!transaction.sessionId) { unlinkedTransactions.push(transaction); continue; }
-    salesBySession.set(transaction.sessionId, (salesBySession.get(transaction.sessionId) || 0) + (Number(transaction.total) || 0));
-  }
 
   const rows: any[][] = [
     [
@@ -44,13 +35,9 @@ export function generateSessionsSheet(data: ExcelExportData): any[][] {
     const closed = closedRaw ? new Date(closedRaw) : null;
     const closedDate = closed && !Number.isNaN(closed.getTime()) ? closed : null;
 
-    const openedAtMs = new Date(session.openedAt).getTime();
-    const closedAtMs = session.closedAt ? new Date(session.closedAt).getTime() : Infinity;
-    const sessionSales = (salesBySession.get(session.id) || 0) + unlinkedTransactions.reduce((sum, transaction) => {
-      if (transaction.branchId !== session.branchId) return sum;
-      const at = new Date(transaction.date).getTime();
-      return Number.isFinite(at) && at >= openedAtMs && at <= closedAtMs ? sum + (Number(transaction.total) || 0) : sum;
-    }, 0);
+    // `sessionListTotals` es la misma función que pinta la fila del listado
+    // «Por Turnos»: el Excel no puede declarar otro total por turno.
+    const sessionSales = sessionListTotals(session, transactions, allSessions).total;
 
     const declaredBreakdown = (session.closingBalances || [])
       .map(balance => `${(Number(balance.amount) || 0).toLocaleString('es-CU')} ${balance.currencyCode}`)

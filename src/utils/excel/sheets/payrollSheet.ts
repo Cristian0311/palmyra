@@ -1,6 +1,7 @@
 import type { ExcelExportData } from '../types';
 import type { Product, SalarySettlement, Transaction, User } from '../../../types';
 import { findSessionEmployeeUser } from '../../../services/employeeCompensation';
+import { getCompletedTransactionsForSession } from '../../../modules/reports/utils/reportSessionCalculations';
 
 interface CommissionBucket {
   name: string;
@@ -13,7 +14,7 @@ function emptyBucket(name: string): CommissionBucket {
 }
 
 export function generatePayrollSheet(data: ExcelExportData): any[][] {
-  const { salarySettlements = [], cashSessions = [], transactions = [], products = [], baseCurrency, users = [] } = data;
+  const { salarySettlements = [], cashSessions = [], allSessions = [], transactions = [], products = [], baseCurrency, users = [] } = data;
   const compensation = data.companyCompensation || { mode: 'fixed_product' as const, percentRate: 0 };
   const baseCode = baseCurrency?.code || 'CUP';
   const userById = new Map(users.map(user => [user.id, user]));
@@ -36,19 +37,6 @@ export function generatePayrollSheet(data: ExcelExportData): any[][] {
     ],
   ];
 
-  const transactionsBySession = new Map<string, Transaction[]>();
-  // Tickets heredados sin sessionId: se adjudican por sucursal y ventana del
-  // turno, igual que hace la pestaña de Nómina. Antes se descartaban y el Excel
-  // mostraba ventas y comisiones en cero para esos turnos.
-  const unlinkedTransactions: Transaction[] = [];
-  for (const transaction of transactions) {
-    if (transaction?.status !== 'completed' || transaction.deletedAt || String(transaction.notes || '').startsWith('AJUSTE_')) continue;
-    if (!transaction.sessionId) { unlinkedTransactions.push(transaction); continue; }
-    const bucket = transactionsBySession.get(transaction.sessionId);
-    if (bucket) bucket.push(transaction);
-    else transactionsBySession.set(transaction.sessionId, [transaction]);
-  }
-
   const settlements = new Map<string, SalarySettlement>();
   for (const settlement of salarySettlements) {
     if (settlement?.sessionId) settlements.set(settlement.sessionId, settlement);
@@ -61,16 +49,11 @@ export function generatePayrollSheet(data: ExcelExportData): any[][] {
     const settlement = settlements.get(session.id);
     if (settlement) usedSettlements.add(settlement.id);
 
-    const sessionTransactions = [
-      ...(transactionsBySession.get(session.id) || []),
-      ...unlinkedTransactions.filter(transaction => {
-        if (transaction.branchId !== session.branchId) return false;
-        const at = new Date(transaction.date).getTime();
-        const openedAt = new Date(session.openedAt).getTime();
-        const closedAt = session.closedAt ? new Date(session.closedAt).getTime() : Infinity;
-        return Number.isFinite(at) && at >= openedAt && at <= closedAt;
-      }),
-    ];
+    // Misma atribución que la pestaña de Nómina y que el detalle del turno:
+    // estancados + dueño determinista EXCLUSIVO para los heredados. El bucket
+    // manual por `sessionId` más un filtro de ventana prestaba tickets entre
+    // turnos solapados y el Excel pagaba comisiones de más.
+    const sessionTransactions = getCompletedTransactionsForSession(session, transactions, allSessions);
     const sessionTotalSales = sessionTransactions.reduce((sum, transaction) => sum + (Number(transaction.total) || 0), 0);
     // Solo comisionan los vendedores imputados al turno; el resto se liquida en
     // su propio turno y antes inflaba el total de esta fila.

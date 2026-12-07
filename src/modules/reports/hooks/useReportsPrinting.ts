@@ -72,7 +72,7 @@ export function useReportsPrinting(deps: {
       // Mismo criterio que la pestaña y el detalle: incluye tickets heredados
       // sin sessionId imputados por ventana del turno, para que el papel y la
       // pantalla no muestren totales distintos.
-      const sessionTx = getCompletedTransactionsForSession(session, transactions);
+      const sessionTx = getCompletedTransactionsForSession(session, transactions, cashSessions);
       const lines = buildShiftReceiptLines(session, {
         branchName: branch?.name || 'Sucursal Principal',
         sequentialTurn,

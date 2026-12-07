@@ -117,6 +117,7 @@ export function usePOSPrinter({
     getClosureReceiptLinesUtil(session, {
       receiptConfig: useStore.getState().receiptConfig,
       transactions: useStore.getState().transactions,
+      allSessions: useStore.getState().cashSessions,
       products,
       currencies,
       branches,

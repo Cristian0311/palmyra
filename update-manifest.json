@@ -1,26 +1,26 @@
 {
   "v": 1,
-  "version": "1.3.30",
+  "version": "1.3.31",
   "channel": "stable",
-  "releasedAt": "2026-12-06T19:24:34.875Z",
-  "notes": "## 1.3.30\n\n- **Reportes: el ticket muestra todos sus productos.** El arranque descargaba como máximo 1.000 líneas por lote de ventas: en tiendas con tickets grandes muchos aparecían con solo unos pocos productos aunque el total de dinero era correcto. Ahora las líneas de cada venta se paginan completas.\n- Las líneas de **devoluciones, cotizaciones, auditorías y nómina** también se descargan completas (antes compartían el mismo recorte).\n- Los tickets ya guardados con el detalle recortado **se reparan solos** en el siguiente arranque, sin tocar los totales ni la contabilidad.\n- Se retiró el botón **\"Editar fecha\"** de Reportes (detalle de venta, detalle de turno y lista de turnos): corregir fechas directamente desde reportes quedaba fuera de control y ahora el histórico se conserva tal como se registró.",
+  "releasedAt": "2026-12-07T02:29:04.338Z",
+  "notes": "# PALMYRA 1.3.31\n\nCorrecciones de reportes y sincronización.\n\n## Reportes y turnos\n- El total del turno, la caja esperada y el arqueo usan una sola fuente de\n  atribución: las ventas de un turno ya no se reparten entre turnos vecinos.\n- El detalle de un ticket muestra todas sus líneas; el total listado concuerda\n  con el total mostrado dentro del ticket.\n- Los turnos anulados en la nube llegan a cada equipo y desaparecen del reporte\n  en el siguiente refresco, sin turnos fantasma.\n- Se retiró el botón de editar fecha de la sección de reportes.\n\n## Sincronización\n- Las líneas de traslado viajan con la identidad de la operación: dejan de\n  morir como “padre no materializado” y el historial de traslados conserva su\n  detalle en cada equipo.\n- Los traslados se deduplican por operación al leer el historial local y la\n  nube, para que un mismo traslado no aparezca dos veces.\n- Las filas selladas con otra empresa se descartan al importar el estado local\n  en vez de reenviarse bajo la empresa activa (evita rechazos en cascada de\n  almacenes y turnos).\n- Se propone un parche de servidor: completa el SKU de las variantes y\n  reetiqueta como omitidos los rechazos legítimos de la bandeja de cambios.\n\n## Notas\n- Requiere reiniciar la app para aplicar la actualización.",
   "rollout": 100,
   "artifacts": [
     {
       "platform": "windows",
       "name": "PALMYRA-POS-Setup.exe",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.30/PALMYRA-POS-Setup.exe",
-      "sha256": "9a66db73e2f67b4f55db383eff12ab42b3f4b8dc1c1ddbd17575d9f86f79f430",
-      "bytes": 114599229
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.31/PALMYRA-POS-Setup.exe",
+      "sha256": "c3c44912e1d2425a2d744d2924bf5ae537b439ea3d81ee46525b4846ac158de4",
+      "bytes": 114605381
     },
     {
       "platform": "android",
       "name": "PALMYRA-Android.apk",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.30/PALMYRA-Android.apk",
-      "sha256": "b5fb28d7609440f523836f8ed66c985e0fda28e6635dad38d57745f0b28dd3ca",
-      "bytes": 2729215
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.31/PALMYRA-Android.apk",
+      "sha256": "5fa5d5dba328505057fc9328be6656f53848bbb2a64a2e1610d22a153694c2d6",
+      "bytes": 2729122
     }
   ],
   "keyId": "palmyra-stable-2026-11",
-  "signature": "8jIneRoeugQ5pVFZlHBImZKKB-RkcAbwRZYjaATNA_YwwlqsxEoH9HnsCxpQb7cq4OjA6EjEbM2ZF6F21tuOUA"
+  "signature": "NFpgigIsb1EKLs41WanuZm255AsQXLlFzEA7WqJ6bxvRpw7qJC_SOI5uD-OBge6N1oQJuBZJyRi3FlGcl0jy_A"
 }

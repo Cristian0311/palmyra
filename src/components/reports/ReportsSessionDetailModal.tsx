@@ -1,12 +1,13 @@
 import { useMemo } from "react";
 import { AlertTriangle, Clock, Eye, EyeOff, Package, Printer, Trash2, X } from "lucide-react";
 import { cn } from "../../lib/utils";
-import type { CashRegisterSession, Currency, Transaction, User } from "../../types";
+import type { CashRegisterSession, Currency, Transaction } from "../../types";
 import { CashMovementTicket } from "../cash/CashMovementTicket";
 import { ticketDisplay } from "../../lib/documentCodes";
 import {
   getCompletedTransactionsForSession,
 } from "../../modules/reports/utils/reportSessionCalculations";
+import { getSessionStatusLabel } from "../../modules/reports/utils/sessionTurnLabels";
 import { saleBusinessDateYMD } from "../../modules/reports/utils/reportDateFilter";
 import { formatBusinessDateLabel } from "../../utils/dateUtils";
 import { summarizeReportSales } from "../../modules/reports/utils/reportSalesSummary";
@@ -20,10 +21,15 @@ type DiscrepancyInfo = {
 
 type Props = {
   session: CashRegisterSession;
+  /** Turnos conciliados completos: hacen exclusiva la imputación de tickets heredados. */
+  allSessions?: readonly CashRegisterSession[];
   transactions: Transaction[];
-  users: User[];
   currencies: Currency[];
   formatMoney: (amount: number, code?: string) => string;
+  /** Último recurso para nombrar líneas cuyo `product` es solo un id. */
+  getProductName: (product: unknown) => string;
+  /** Tickets ocultos en reportes: se listan igual (siguen sumando) pero marcados. */
+  hiddenTxIds?: string[];
   sessionTurnLabel: string;
   payrollItem?: { baseSalary?: number; commissions?: number; totalSalary?: number; status?: 'paid' | 'pending' } | null;
   discrepancyInfo: DiscrepancyInfo;
@@ -37,8 +43,6 @@ type Props = {
   onPrint: (sessionId: string) => void;
   onOpenTransaction: (transaction: Transaction) => void;
 };
-
-const STATUS_LABEL: Record<string, string> = { open: 'Abierto', closed: 'Cerrado', cancelled: 'Anulado' };
 
 function havana(value?: string) {
   if (!value) return '-';
@@ -62,35 +66,47 @@ function havanaTime(value?: string) {
  * of this turn are counted.
  */
 export function ReportsSessionDetailModal({
-  session, transactions, currencies, formatMoney, sessionTurnLabel,
+  session, allSessions, transactions, currencies, formatMoney, getProductName, hiddenTxIds, sessionTurnLabel,
   payrollItem, discrepancyInfo, showDiscrepancy = true, showShiftActions = true, sessionHidden = false,
   onClose, onHideSession, onVoidSession, onOpenDiscrepancy, onPrint,
   onOpenTransaction, 
 }: Props) {
-  const sessionTx = useMemo(() => getCompletedTransactionsForSession(session, transactions), [session, transactions]);
+  const sessionTx = useMemo(
+    () => getCompletedTransactionsForSession(session, transactions, allSessions),
+    [session, transactions, allSessions],
+  );
   const summary = useMemo(() => summarizeReportSales(sessionTx), [sessionTx]);
   const sessionTickets = useMemo(
     () => [...sessionTx].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
     [sessionTx],
   );
+  const hiddenSet = useMemo(() => new Set(hiddenTxIds || []), [hiddenTxIds]);
 
   const paymentMix = useMemo(() => {
-    return currencies.map(currency => {
+    // Cualquier moneda presente en los cobros debe mostrarse, incluso si ya no
+    // está en la lista de monedas activas: omitirla hacía que la mezcla de
+    // pagos no cuadrara con el total del turno.
+    const codes = new Set<string>(currencies.map(currency => currency.code));
+    for (const tx of sessionTx) {
+      for (const payment of tx.payments || []) codes.add(payment.currencyCode);
+      for (const change of tx.changePayments || []) codes.add(change.currencyCode);
+    }
+    return [...codes].map(code => {
       let cash = 0;
       let transfer = 0;
       for (const tx of sessionTx) {
         for (const payment of tx.payments || []) {
-          if (payment.currencyCode !== currency.code) continue;
+          if (payment.currencyCode !== code) continue;
           if (payment.method === 'cash') cash += payment.amount;
           else transfer += payment.amount;
         }
         for (const change of tx.changePayments || []) {
-          if (change.currencyCode !== currency.code) continue;
+          if (change.currencyCode !== code) continue;
           if (change.method === 'cash') cash -= change.amount;
           else transfer -= change.amount;
         }
       }
-      return { currencyCode: currency.code, cash, transfer };
+      return { currencyCode: code, cash, transfer };
     }).filter(row => Math.abs(row.cash) >= 0.01 || Math.abs(row.transfer) >= 0.01);
   }, [currencies, sessionTx]);
 
@@ -98,6 +114,16 @@ export function ReportsSessionDetailModal({
     () => [...(session.movements || [])].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
     [session.movements],
   );
+
+  // `summarizeReportSales` nombra la fila con el catálogo embebido en la venta;
+  // si la línea solo guardó el id, el nombre queda siendo el UUID. Se resuelve
+  // contra el catálogo y, si tampoco está, se dice con claridad en lugar de
+  // pintar un identificador opaco (o, peor, dejar que parezca otro producto).
+  const productRowName = (product: { name: string; productId: string }) => {
+    if (product.name && product.name !== product.productId) return product.name;
+    const resolved = getProductName(product.productId);
+    return resolved && resolved !== product.productId ? resolved : 'Producto sin nombre en el catálogo';
+  };
 
   return (
     <div className="palmyra-overlay z-[var(--z-modal)] flex items-center justify-center overflow-hidden p-2 sm:p-4 animate-in fade-in duration-200">
@@ -118,7 +144,7 @@ export function ReportsSessionDetailModal({
                     : session.status === 'cancelled' ? "border-red-200 bg-red-50 text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300"
                     : "border-base bg-subtle text-secondary",
                 )}>
-                  {STATUS_LABEL[session.status] || session.status}
+                  {getSessionStatusLabel(session)}
                 </span>
               </div>
               <p className="mt-0.5 truncate text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-muted">
@@ -177,7 +203,11 @@ export function ReportsSessionDetailModal({
               <p className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest text-muted">
                 <Eye className="h-3 w-3" /> Tickets del turno ({sessionTickets.length})
               </p>
-              <span className="text-[8px] font-bold text-muted">Toca Ver para abrir el comprobante</span>
+              {sessionTickets.some(tx => hiddenSet.has(tx.id)) ? (
+                <span className="text-[8px] font-bold text-amber-700 dark:text-amber-300">Los marcados «Oculto» no salen en la lista de tickets, pero sí suman aquí</span>
+              ) : (
+                <span className="text-[8px] font-bold text-muted">Toca Ver para abrir el comprobante</span>
+              )}
             </div>
             {sessionTickets.length === 0 ? (
               <p className="rounded-xl border border-dashed border-base px-2.5 py-2 text-center text-[10px] font-bold text-muted">
@@ -191,6 +221,11 @@ export function ReportsSessionDetailModal({
                       <div className="min-w-0">
                         <p className="truncate text-[10px] sm:text-[11px] font-black uppercase tracking-tight text-primary" title={`Ticket ${ticketDisplay(tx.ticketNumber, tx.id)}`}>
                           Ticket {ticketDisplay(tx.ticketNumber, tx.id)}
+                          {hiddenSet.has(tx.id) && (
+                            <span className="ml-1.5 rounded border border-amber-200 bg-amber-50 px-1 py-0.5 text-[8px] font-black uppercase tracking-wider text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300">
+                              Oculto
+                            </span>
+                          )}
                         </p>
                         <p className="text-[9px] font-bold uppercase text-muted tabular-nums">
                           {formatBusinessDateLabel(saleBusinessDateYMD(tx))
@@ -282,6 +317,16 @@ export function ReportsSessionDetailModal({
               </p>
             ) : (
               <div className="max-h-48 space-y-1 overflow-y-auto pr-0.5 custom-scrollbar">
+                {(() => {
+                  const linesTotal = summary.products.reduce((sum, product) => sum + product.revenue, 0);
+                  if (Math.abs(linesTotal - summary.total) <= 0.01) return null;
+                  return (
+                    <p className="rounded-xl border border-amber-200 bg-amber-50 px-2 py-1.5 text-[8px] font-bold text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300">
+                      La suma de las líneas ({formatMoney(linesTotal)}) no coincide con el total guardado de los
+                      tickets ({formatMoney(summary.total)}). Se muestran los importes guardados; el total del turno es el de los tickets.
+                    </p>
+                  );
+                })()}
                 {summary.products.map(product => (
                   <div key={product.key} className="flex items-center justify-between gap-2 rounded-xl border border-base bg-subtle p-2">
                     <div className="flex min-w-0 items-center gap-2">
@@ -289,7 +334,7 @@ export function ReportsSessionDetailModal({
                         {product.quantity}
                       </span>
                       <div className="min-w-0">
-                        <p className="truncate text-[9px] sm:text-[10px] font-black uppercase tracking-tight text-primary">{product.name}</p>
+                        <p className="truncate text-[9px] sm:text-[10px] font-black uppercase tracking-tight text-primary">{productRowName(product)}</p>
                         <p className="truncate text-[8px] sm:text-[9px] font-bold uppercase text-muted">
                           {product.variant || 'Sin variante'}
                           {product.missingCostUnits > 0 ? ' · costo incompleto' : ''}

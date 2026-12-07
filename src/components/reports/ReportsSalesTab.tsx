@@ -11,9 +11,10 @@ import {
 } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { ticketDisplay } from "../../lib/documentCodes";
-import { getSessionTurnLabel } from "../../modules/reports/utils/sessionTurnLabels";
+import { getSessionStatusLabel, getSessionTurnLabel } from "../../modules/reports/utils/sessionTurnLabels";
 import { saleBusinessDateYMD } from "../../modules/reports/utils/reportDateFilter";
 import { formatBusinessDateLabel } from "../../utils/dateUtils";
+import { sessionListTotals } from "./sessionListTotals";
 import type { CashRegisterSession, Transaction, User } from "../../types";
 
 type PayrollRow = {
@@ -23,7 +24,21 @@ type PayrollRow = {
 
 type Props = {
   sessions: CashRegisterSession[];
+  /**
+   * Turnos conciliados completos (sin el filtro de fecha/vendedor en
+   * pantalla). Solo se usan para que un ticket heredado sin `sessionId` tenga
+   * UN dueño: si se decide contra la lista filtrada, el ticket desaparece del
+   * turno que realmente lo vendió cuando su turno vecino queda fuera del filtro.
+   */
+  allSessions: readonly CashRegisterSession[];
   transactions: Transaction[];
+  /**
+   * Lista completa de ventas activas (sin filtro de fecha/vendedor). Los
+   * totales por turno deben calcularse sobre ella para que la columna
+   * «Venta Total» coincida con el pie «Total ventas turno» del detalle y con
+   * el comprobante impreso; `transactions` solo alimenta el listado de tickets.
+   */
+  allTransactions: Transaction[];
   payroll: PayrollRow[];
   users: User[];
   branches: { id: string; name: string }[];
@@ -42,7 +57,9 @@ type Props = {
 
 export function ReportsSalesTab({
   sessions,
+  allSessions,
   transactions,
+  allTransactions,
   payroll,
   users,
   branches,
@@ -73,15 +90,9 @@ export function ReportsSalesTab({
   const sortedSessions = useMemo(() => {
     if (!sortState || sortState.scope !== "sessions") return sessions;
     const value = (session: CashRegisterSession): string | number => {
-      const sessionOpenMs = new Date(session.openedAt).getTime();
-      const sessionCloseMs = session.closedAt ? new Date(session.closedAt).getTime() : Infinity;
-      const txs = transactions.filter(tx => {
-        if (tx.deletedAt) return false;
-        if (tx.sessionId === session.id) return true;
-        if (tx.sessionId || tx.status !== "completed" || tx.branchId !== session.branchId) return false;
-        const txTime = new Date(tx.date).getTime();
-        return Number.isFinite(txTime) && txTime >= sessionOpenMs && txTime <= sessionCloseMs;
-      });
+      // Ordenar por «Productos» o «Venta Total» debe usar el mismo conjunto que
+      // la fila pinta; si no, el orden desmiente a los números de la tabla.
+      const { total, units } = sessionListTotals(session, allTransactions, allSessions);
       const payrollItem = payroll.find(item => item.sessionId === session.id);
       switch (sortState.key) {
         case "turn": {
@@ -93,8 +104,8 @@ export function ReportsSalesTab({
         case "date": return new Date(session.closingDate || session.closedAt || session.openedAt || 0).getTime() || 0;
         case "worker": return (session.workerName || users.find(user => user.id === session.userId)?.name || "").toLocaleLowerCase();
         case "branch": return (branches.find(branch => branch.id === session.branchId)?.name || "").toLocaleLowerCase();
-        case "products": return txs.reduce((sum, tx) => sum + (tx.items || []).reduce((n, item) => n + (Number(item.quantity) || 0), 0), 0);
-        case "total": return txs.reduce((sum, tx) => sum + (Number(tx.total) || 0), 0);
+        case "products": return units;
+        case "total": return total;
         case "salary": return Number(payrollItem?.totalSalary) || 0;
         default: return 0;
       }
@@ -104,7 +115,7 @@ export function ReportsSalesTab({
       const compared = typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv), "es", { numeric: true, sensitivity: "base" });
       return (sortState.direction === "asc" ? compared : -compared) || a.id.localeCompare(b.id);
     });
-  }, [sessions, transactions, payroll, users, branches, sessionTurnMap, sortState]);
+  }, [sessions, allSessions, allTransactions, payroll, users, branches, sessionTurnMap, sortState]);
 
   const sortedTransactions = useMemo(() => {
     if (!sortState || sortState.scope !== "transactions") return transactions;
@@ -137,26 +148,17 @@ export function ReportsSalesTab({
   const sessionRows = useMemo(
     () =>
       sortedSessions.map((session) => {
-        const sessionOpenMs = new Date(session.openedAt).getTime();
-        const sessionCloseMs = session.closedAt ? new Date(session.closedAt).getTime() : Infinity;
-        const sessionTx = transactions.filter((transaction) => {
-          if (transaction.deletedAt) return false;
-          if (transaction.sessionId === session.id) return true;
-          if (transaction.sessionId || transaction.status !== "completed" || transaction.branchId !== session.branchId) return false;
-          const transactionTime = new Date(transaction.date).getTime();
-          return Number.isFinite(transactionTime) && transactionTime >= sessionOpenMs && transactionTime <= sessionCloseMs;
-        });
-        const totalSalesInSession = sessionTx.reduce((sum, transaction) => sum + (transaction.total || 0), 0);
-        const totalItems = sessionTx.reduce(
-          (sum, transaction) => sum + (transaction.items || []).reduce((itemSum, item) => itemSum + (item.quantity || 0), 0),
-          0
-        );
+        // Mismo conjunto que el detalle del turno y que el comprobante impreso:
+        // tickets completados, no anulados, no `AJUSTE_`, sobre la lista COMPLETA
+        // de ventas. El filtro de fecha/vendedor decide qué turnos y qué tickets
+        // se enlistan, pero no puede cambiar el total histórico del turno.
+        const { total: totalSalesInSession, units: totalItems } = sessionListTotals(session, allTransactions, allSessions);
         const payrollTotal = Number(payroll.find((item) => item.sessionId === session.id)?.totalSalary) || 0;
         const dateToDisplay = new Date(session.closingDate || session.closedAt || session.openedAt);
         return {
           session,
           sequentialTurn: getSessionTurnLabel(session, sessionTurnMap),
-          statusLabel: session.status === "open" ? "Abierto" : session.status === "cancelled" ? "Cancelado" : "Cerrado",
+          statusLabel: getSessionStatusLabel(session),
           // La fecha/hora visible debe coincidir con el día de negocio del cierre.
           dateLabel: formatBusinessDateLabel(session.businessDate) ||
             dateToDisplay.toLocaleDateString("es-CU", { timeZone: 'America/Havana', day: "2-digit", month: "2-digit", year: "numeric" }),
@@ -168,7 +170,7 @@ export function ReportsSalesTab({
           payrollTotal,
         };
       }),
-    [sortedSessions, transactions, payroll, users, branches, sessionTurnMap]
+    [sortedSessions, allSessions, allTransactions, payroll, users, branches, sessionTurnMap]
   );
 
   const ticketRows = useMemo(
@@ -340,7 +342,7 @@ export function ReportsSalesTab({
 
                       <td className="px-3 py-2 text-center whitespace-nowrap">
                         <span className="bg-subtle text-muted px-2 py-0.5 rounded text-[9px] font-black uppercase border border-base">
-                          {row.totalItems} prods
+                          {row.totalItems} uds
                         </span>
                       </td>
 
@@ -425,7 +427,7 @@ export function ReportsSalesTab({
                   </div>
                   <div className="shrink-0 text-right">
                     <p className="whitespace-nowrap text-[12px] font-black text-primary">{formatMoney(row.totalSalesInSession)}</p>
-                    <p className="whitespace-nowrap text-[11px] font-bold text-muted">{row.totalItems} prods</p>
+                    <p className="whitespace-nowrap text-[11px] font-bold text-muted">{row.totalItems} uds</p>
                     <p className="whitespace-nowrap text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
                       Salario {formatMoney(row.payrollTotal)}
                     </p>
@@ -467,7 +469,9 @@ export function ReportsSalesTab({
               Listado Detallado de Tickets y Facturas Individuales
             </span>
             <span className="text-[9px] font-bold text-muted">
-              {transactions.length} ventas / facturas registradas
+              {displayedTransactions.length === transactions.length
+                ? `${transactions.length} ventas / facturas registradas`
+                : `${displayedTransactions.length} de ${transactions.length} ventas / facturas (ocultos aparte)`}
             </span>
           </div>
 
@@ -596,7 +600,7 @@ export function ReportsSalesTab({
                             onClick={() => {
                               if (tx.sessionId) onPrintShiftTicket(tx.sessionId);
                             }}
-                            title="Imprimir Ticket Térmico"
+                            title="Imprimir cierre del turno (todos sus tickets)"
                             className="h-7 w-7 p-0 inline-flex items-center justify-center bg-subtle text-primary rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 transition-all border border-base active:scale-95 cursor-pointer shadow-2xs"
                           >
                             <Printer className="w-3.5 h-3.5" />
@@ -696,7 +700,7 @@ export function ReportsSalesTab({
                     onClick={() => {
                       if (row.tx.sessionId) onPrintShiftTicket(row.tx.sessionId);
                     }}
-                    title="Imprimir ticket térmico"
+                    title="Imprimir cierre del turno (todos sus tickets)"
                     className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-base bg-subtle text-primary shadow-2xs transition-all hover:bg-slate-200 active:scale-95 dark:hover:bg-slate-800"
                   >
                     <Printer className="h-3.5 w-3.5" />

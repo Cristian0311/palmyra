@@ -78,6 +78,32 @@ function firstString(...values: unknown[]): string | undefined {
   return undefined;
 }
 
+const LEGACY_OPERATION_PREFIX =
+  /^[a-z][a-z0-9_-]*:([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
+
+/**
+ * Identidad canónica de un traslado: su operación (`operationId`) si existe;
+ * si no, la fila.
+ *
+ * La nube crea el documento con `palmyra_transfer_inventory`, cuyo id ES el
+ * uuid de la operación, mientras la fila local conserva el id legado. Si las
+ * líneas hijas viajan con el id legado, el materializador no encuentra padre
+ * (`parent_not_materialized:transfers`) y las pierde para siempre: medido en
+ * producción, 75 líneas muertas en un solo lote, con su turno/ticket ya
+ * materializado en la nube bajo la operación.
+ */
+export function canonicalTransferId(
+  row: Record<string, unknown> | LocalRow | null | undefined
+): string {
+  if (!row) return "";
+  const record = row as Record<string, unknown>;
+  const raw = String(firstString(record.operation_id, record.operationId, record.id) ?? "").trim();
+  if (!raw) return "";
+  const lower = raw.toLowerCase();
+  const legacy = LEGACY_OPERATION_PREFIX.exec(lower);
+  return legacy ? legacy[1] : lower;
+}
+
 /** El JSON de zustand/persist envuelve el estado en { state, version }. */
 export function unwrapLegacyState(input: unknown): Record<string, unknown> {
   if (!input || typeof input !== "object" || Array.isArray(input)) return {};
@@ -229,6 +255,8 @@ function buildRows(
   let withoutId = 0;
   let invalid = 0;
   let derivedIds = 0;
+  let foreign = 0;
+  const targetCompany = String(meta.companyId || "").trim().toLowerCase();
 
   for (const candidate of source) {
     if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
@@ -236,6 +264,17 @@ function buildRows(
       continue;
     }
     const record = candidate as Record<string, unknown>;
+    // Una fila sellada con OTRA empresa no pertenece a este dispositivo:
+    // escribirla bajo la empresa activa contamina al inquilino y, si el id ya
+    // existe en la nube bajo su dueño real, el materializador muere con
+    // `company_id_immutable` (medido: 2 almacenes y 3 turnos en cascada).
+    const declaredCompany = String(firstString(record.companyId, record.company_id) ?? "")
+      .trim()
+      .toLowerCase();
+    if (targetCompany && declaredCompany && declaredCompany !== targetCompany) {
+      foreign += 1;
+      continue;
+    }
     const hadId =
       (typeof record.id === "string" && record.id.trim() !== "") ||
       (typeof record.id === "number" && Number.isFinite(record.id));
@@ -251,19 +290,41 @@ function buildRows(
   }
 
   if (derivedIds > 0) warnings.push(`${table}: ${derivedIds} filas sin id con id derivado`);
+  if (foreign > 0) warnings.push(`${table}: ${foreign} filas de otra empresa (descartadas)`);
   if (withoutId > 0) warnings.push(`${table}: ${withoutId} filas sin id`);
   if (invalid > 0) warnings.push(`${table}: ${invalid} filas con formato inválido`);
   return Array.from(byId.values());
 }
 
+const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * Clave de la línea: su id propio si lo tiene; si no, el índice dentro del
  * arreglo. Reimportar el mismo estado produce siempre los mismos ids.
+ *
+ * Un id con forma de UUID ya está materializado: `materialize_uuid_text` lo
+ * devuelve tal cual y solo hashea los ids locales. Reenvolverlo como
+ * `<padre>:item:<uuid>` generaba md5 de una cadena distinta, es decir una clave
+ * primaria NUEVA para una línea que ya existía en la nube con ese UUID; cada
+ * refresco y cada dispositivo añadía una copia (medido en MARE: 3.051
+ * `sale_items` para 1.232 líneas lógicas, dos generaciones de ids conviviendo
+ * bajo el mismo `sale_id`). Viajar desnudo hace que el materializador caiga en
+ * `on conflict (id) do update` y actualice la fila en lugar de duplicarla.
+ *
+ * `taken` son las claves ya asignadas en este lote: si el UUID se repite (dos
+ * líneas que llegan con la misma id por datos corruptos) se conserva la forma
+ * compuesta para no perder ninguna fila.
  */
-function childRowId(prefix: string, rawId: unknown, index: number): string {
-  if (typeof rawId === "string" && rawId.trim()) return prefix + rawId.trim();
-  if (typeof rawId === "number" && Number.isFinite(rawId)) return prefix + String(rawId);
-  return prefix + String(index);
+function childRowId(prefix: string, rawId: unknown, index: number, taken?: Set<string>): string {
+  const value =
+    typeof rawId === "string" ? rawId.trim()
+      : typeof rawId === "number" && Number.isFinite(rawId) ? String(rawId)
+        : "";
+  if (!value) return prefix + String(index);
+  // En minúsculas: Postgres devuelve el uuid así, y si el id local conservara
+  // mayúsculas el pull siguiente no reconocería su propia fila y nacería otra.
+  if (UUID_TEXT.test(value) && !taken?.has(value.toLowerCase())) return value.toLowerCase();
+  return prefix + value;
 }
 
 /** Copia los campos de negocio de una línea sin tocar las columnas comunes. */
@@ -326,7 +387,12 @@ function buildChildRow(
   }
 
   row.id = id;
-  row[spec.foreignKey] = parent.id;
+  // El padre de un traslado se materializa en la nube con el id de la
+  // OPERACIÓN (`palmyra_transfer_inventory`), no con el id legado del
+  // documento; la línea debe apuntar a la misma identidad o el materializador
+  // la descarta sin posibilidad de reintento.
+  row[spec.foreignKey] =
+    (spec.table === "transfer_items" ? canonicalTransferId(parent) : "") || parent.id;
   // version, fechas y dispositivo se heredan del padre: una línea no tiene
   // ciclo de vida propio, cambia cuando cambia la operación a la que pertenece.
   row.company_id = parent.company_id;
@@ -349,6 +415,9 @@ function buildChildRows(
 ): LocalRow[] {
   const byId = new Map<string, LocalRow>();
   const ownArrays = new Set(parentSpecs.map((entry) => entry.arrayKey));
+  // Claves ya entregadas en TODO el lote: la tabla local es global, así que un
+  // UUID repetido entre padres distintos no puede volver a usarse desnudo.
+  const claimed = new Set<string>();
   let invalid = 0;
 
   for (const parent of parents) {
@@ -363,7 +432,16 @@ function buildChildRows(
         return;
       }
       const line = candidate as Record<string, unknown>;
-      built.push({ line, id: childRowId(prefix, line.id, index) });
+      const id = childRowId(prefix, line.id, index, claimed);
+      const raw = typeof line.id === "string" ? line.id.trim() : "";
+      // Un uuid que sale envuelto es un uuid repetido en el lote: la fila se
+      // conserva (no se pierde dinero) pero el dato ya es anómalo y hay que poder
+      // nombrarlo, porque la segunda línea se materializa como fila nueva.
+      if (raw && UUID_TEXT.test(raw) && id !== raw.toLowerCase()) {
+        warnings.push(`${spec.table}: uuid duplicado "${raw}" en la venta "${parent.id}" (línea conservada con clave compuesta)`);
+      }
+      claimed.add(id.toLowerCase());
+      built.push({ line, id });
     });
 
     if (built.length === 0 && spec.flatLine) {

@@ -13,6 +13,41 @@ export function keepLocalBusinessDate<T extends Record<string, any>>(
   return { ...remoteItem, businessDate: localItem.businessDate };
 }
 
+const PLACEHOLDER_LINE_NAMES = new Set(['producto', 'desconocido', '']);
+
+/**
+ * Snapshot del nombre de una línea de venta. La nube no guarda el nombre del
+ * producto en `sale_items`: si el catálogo ya no tiene ese producto (archivado
+ * o borrado), el mapper entrega el marcador genérico y el ticket perdía el
+ * nombre con el que se vendió. El texto local ya capturado es el único
+ * registro, así que se conserva mientras la descarga no traiga uno real.
+ */
+export function keepLocalItemNames<T extends Record<string, any>>(
+  remoteItem: T | undefined,
+  localItem: T | undefined
+): T | undefined {
+  if (!remoteItem || !localItem) return remoteItem;
+  const remoteLines = remoteItem.items;
+  const localLines = localItem.items;
+  if (!Array.isArray(remoteLines) || !Array.isArray(localLines) || localLines.length === 0) return remoteItem;
+
+  const localById = new Map<string, any>();
+  for (const line of localLines) if (line?.id != null) localById.set(String(line.id), line);
+
+  let touched = false;
+  const items = remoteLines.map((line: any) => {
+    const previous = line?.id != null ? localById.get(String(line.id)) : undefined;
+    if (!previous) return line;
+    const incomingName = String(line?.product?.name ?? '').trim();
+    if (!PLACEHOLDER_LINE_NAMES.has(incomingName.toLowerCase())) return line;
+    const previousName = String(previous?.product?.name ?? '').trim();
+    if (!previousName || PLACEHOLDER_LINE_NAMES.has(previousName.toLowerCase())) return line;
+    touched = true;
+    return { ...line, product: { ...(line?.product || {}), name: previousName } };
+  });
+  return touched ? { ...remoteItem, items } : remoteItem;
+}
+
 export function replaceRemoteRecords<T extends Record<string, any>>(
   remoteData: T[] | undefined,
   localData: T[],

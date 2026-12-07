@@ -138,7 +138,12 @@ export function ReportsTransactionDetailModal({
                       candidate.id === (item.product as unknown as string)
                   );
                 const name =
-                  product?.name || getProductName(item.product);
+                  product?.name ||
+                  (typeof item.product === "string"
+                    ? getProductName(item.product) === item.product
+                      ? "Producto sin nombre en el catálogo"
+                      : getProductName(item.product)
+                    : "Sin nombre");
                 const price = item.price ?? product?.price ?? 0;
                 const totalItem = getItemTotal(item);
 
@@ -241,9 +246,13 @@ export function ReportsTransactionDetailModal({
                 onClick={() => {
                   if (transaction.sessionId) onPrintShiftTicket(transaction.sessionId);
                 }}
-                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-3 text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-white shadow-md transition-all hover:shadow-lg"
+                disabled={!transaction.sessionId}
+                title={transaction.sessionId
+                  ? "Imprime el cierre del TURNO completo (todos sus tickets), no solo este ticket"
+                  : "Este ticket no quedó asociado a ningún turno; no hay cierre que imprimir"}
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-3 text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-white shadow-md transition-all hover:shadow-lg disabled:opacity-50 disabled:shadow-none"
               >
-                <Printer className="h-4 w-4 shrink-0" aria-hidden="true" /> Imprimir
+                <Printer className="h-4 w-4 shrink-0" aria-hidden="true" /> Imprimir turno
               </button>
               <button
                 type="button"

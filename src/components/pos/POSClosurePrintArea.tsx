@@ -1,11 +1,14 @@
 import type { CashRegisterSession, Currency, Product, ReceiptConfig, Transaction, User, SalarySettlement } from "../../types";
 import { findSessionEmployeeUser } from "../../services/employeeCompensation";
 import { getSessionTurnLabel } from "../../modules/reports/utils/sessionTurnLabels";
+import { getCompletedTransactionsForSession } from "../../modules/reports/utils/reportSessionCalculations";
 
 type Props = {
   session: CashRegisterSession | null;
   sessionTurnLabel?: string;
   transactions: Transaction[];
+  /** Turnos completos: la imputación heredada debe ser exclusiva (igual que Reportes). */
+  allSessions?: readonly CashRegisterSession[];
   products: Product[];
   users: User[];
   currentUser: User | null;
@@ -22,6 +25,7 @@ export function POSClosurePrintArea({
   session,
   sessionTurnLabel,
   transactions,
+  allSessions,
   products,
   users,
   currentUser,
@@ -38,13 +42,10 @@ export function POSClosurePrintArea({
   // El UUID de la sesión nunca debe imprimirse como número de turno.
   const turnLabel = sessionTurnLabel || getSessionTurnLabel(session);
 
-  const sessionTransactions = transactions.filter(
-    (transaction) =>
-      transaction.sessionId === session.id &&
-      transaction.status === 'completed' &&
-      !transaction.deletedAt &&
-      !String(transaction.notes || '').startsWith('AJUSTE_')
-  );
+  // Autoridad única: este área imprimible solo mostraba los tickets estancados
+  // con `sessionId`, así que el comprobante salía con menos ventas que el
+  // mismo turno en Reportes y el total impreso no cuadraba con el esperado.
+  const sessionTransactions = getCompletedTransactionsForSession(session, transactions, allSessions);
 
   const soldMap: Record<string, { name: string; qty: number; total: number }> = {};
   sessionTransactions.forEach((transaction) => {

@@ -47,7 +47,7 @@ export default function ReportsCharts({ hourData, categoryData, formatMoney }: R
               <p className="text-[8px] font-bold text-muted uppercase tracking-tight">Distribución del volumen de facturación por hora</p>
             </div>
             <div className="px-2 py-1 bg-white dark:bg-slate-800 rounded-lg border border-base text-[8px] font-black uppercase text-violet-600">
-              Actividad Diaria
+              {hourData.some(row => Number(row.total) > 0) ? 'Hora cubana · periodo filtrado' : 'Hora cubana'}
             </div>
           </div>
           

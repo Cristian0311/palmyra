@@ -49,38 +49,56 @@ export function useReportsSessions(params: {
   } = params;
 
   const reconciledSessions = useMemo(() => {
-    const sessionMap = new Map<string, CashRegisterSession>();
+    // Un turno anulado o borrado sigue siendo el dueño de sus tickets. Sacarlo
+    // de la lista obligaba a Reportes a inventar un turno de apoyo con la fecha
+    // del primer ticket que pasaba: el mismo turno X mostraba productos
+    // distintos en cada refresco (medido en MARE: 71 turnos anulados con 149
+    // tickets = 9.038.890 CUP reensamblados como fantasma en cada arranque).
+    const anchored = new Set<string>();
+    for (const transaction of transactions) {
+      if (!transaction.deletedAt && transaction.sessionId) anchored.add(transaction.sessionId);
+    }
 
-    cashSessions.forEach(session => {
-      if (!session.deletedAt) {
-        sessionMap.set(session.id, { ...session, status: normalizeSessionStatus(session.status) });
-      }
-    });
+    const byId = new Map<string, CashRegisterSession>();
+    for (const session of cashSessions) {
+      if (session.deletedAt && !anchored.has(session.id)) continue;
+      byId.set(session.id, { ...session, status: normalizeSessionStatus(session.status) });
+    }
 
+    // Solo si el turno no existe en ninguna parte se crea una fila de apoyo, y
+    // con valores deterministas (primero/último ticket por fecha, nunca el
+    // orden en que llegaron) para que la pantalla no cambie entre refrescos.
+    const orphans = new Map<string, Transaction[]>();
+    for (const transaction of transactions) {
+      if (transaction.deletedAt || !transaction.sessionId || byId.has(transaction.sessionId)) continue;
+      const group = orphans.get(transaction.sessionId);
+      if (group) group.push(transaction);
+      else orphans.set(transaction.sessionId, [transaction]);
+    }
     // Recover a display-only session when a sale still references a missing
     // cash session. Never invent a persistent turn number for this case.
-    transactions.forEach(transaction => {
-      if (
-        transaction.sessionId &&
-        !sessionMap.has(transaction.sessionId) &&
-        !transaction.deletedAt
-      ) {
-        sessionMap.set(transaction.sessionId, {
-          id: transaction.sessionId,
-          userId: transaction.userId || 'recovered',
-          workerName: transaction.cashierName || 'Vendedor',
-          branchId: transaction.branchId || 'b1',
-          openedAt: transaction.date,
-          openingBalance: 0,
-          openingAmount: 0,
-          status: 'closed',
-          closedAt: transaction.date,
-          closingDate: transaction.date,
-        });
-      }
-    });
+    for (const [sessionId, group] of orphans) {
+      const ordered = [...group].sort(
+        (a, b) => String(a.date).localeCompare(String(b.date)) || a.id.localeCompare(b.id)
+      );
+      const first = ordered[0];
+      const last = ordered[ordered.length - 1];
+      byId.set(sessionId, {
+        id: sessionId,
+        userId: first.userId || 'recovered',
+        workerName: first.cashierName || 'Vendedor',
+        branchId: first.branchId || 'b1',
+        openedAt: first.date,
+        openingBalance: 0,
+        openingAmount: 0,
+        status: 'closed',
+        closedAt: last.date,
+        closingDate: last.date,
+        recovered: true,
+      });
+    }
 
-    return Array.from(sessionMap.values());
+    return Array.from(byId.values());
   }, [cashSessions, transactions]);
 
   const sessionTurnMap = useMemo(
@@ -127,7 +145,9 @@ export function useReportsSessions(params: {
 
     return [...reconciledSessions]
       .filter(session => {
-        if (session.deletedAt) return false;
+        // `reconciledSessions` ya descartó los borrados sin tickets: lo que
+        // queda aquí sostiene dinero real y tiene que verse (anulado) o el
+        // reporte dejaría de cuadrar con la caja.
         if (statusFilter !== 'all' && session.status !== statusFilter) return false;
         if (selectedBranchFilter !== 'all' && session.branchId !== selectedBranchFilter) return false;
 

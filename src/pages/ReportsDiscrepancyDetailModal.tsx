@@ -9,6 +9,7 @@ import { ticketDisplay } from '../lib/documentCodes';
 import type { CashRegisterSession, Transaction } from '../types';
 import type { SessionDiscrepancyDetail, SessionDiscrepancyInfo } from '../modules/reports/utils/getSessionDiscrepancyInfo';
 import { getSessionTurnLabel } from '../modules/reports/utils/sessionTurnLabels';
+import { getSessionTransactions } from '../modules/reports/utils/reportSessionCalculations';
 
 type Props = {
   addNotification?: (message: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
@@ -23,6 +24,8 @@ type Props = {
   sessionTurnMap: Map<string, string>;
   setSelectedDiscrepancyDetailSession: (session: CashRegisterSession | null) => void;
   transactions: Transaction[];
+  /** Turnos conciliados completos: imputación exclusiva de tickets heredados. */
+  reconciledSessions: CashRegisterSession[];
   updateCashSession: (id: string, updates: Partial<CashRegisterSession>) => void;
   users: { id: string; name: string }[];
   currentUser?: { id?: string; name?: string } | null;
@@ -64,6 +67,7 @@ export default function ReportsDiscrepancyDetailModal({
   sessionTurnMap,
   setSelectedDiscrepancyDetailSession,
   transactions,
+  reconciledSessions,
   updateCashSession,
   users,
   currentUser,
@@ -89,13 +93,10 @@ export default function ReportsDiscrepancyDetailModal({
 
   const sessionData = useMemo(() => {
     if (!session) return null;
-    const openMs = new Date(session.openedAt).getTime();
-    const closeMs = session.closedAt ? new Date(session.closedAt).getTime() : Infinity;
-    const related = transactions.filter(tx => {
-      if (tx.sessionId) return tx.sessionId === session.id;
-      const txTime = new Date(tx.date).getTime();
-      return tx.branchId === session.branchId && txTime >= openMs && txTime <= closeMs;
-    });
+    // Pertenencia = la misma regla que el listado, el detalle y la nómina.
+    // Con `reconciledSessions` un ticket heredado sin `sessionId` deja de
+    // contarse en dos turnos solapados (el cuadro mostraba dinero prestado).
+    const related = getSessionTransactions(session, transactions, reconciledSessions);
     const completed = related.filter(tx => tx.status === 'completed' && !tx.deletedAt && !String(tx.notes || '').startsWith('AJUSTE_'));
     const voided = related.filter(tx => tx.status !== 'completed' || Boolean(tx.deletedAt));
     const movements = session.movements || [];

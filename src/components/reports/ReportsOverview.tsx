@@ -71,7 +71,7 @@ export function ReportsOverview({ summary, formatMoney, onOpenSales, onOpenTrans
               </p>
             ) : (
               <p className="mt-1 text-[8px] font-bold uppercase tracking-wide text-muted">
-                Costo tomado del precio de compra guardado en cada venta.
+                El costo usa el precio de compra guardado en la venta; si la venta no lo guardó, el precio de compra actual del catálogo.
               </p>
             )}
           </div>

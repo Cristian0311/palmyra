@@ -12,7 +12,7 @@ import { loadSaaSContext } from '../saas';
 import { recordRequest } from '../requestBudget';
 import { loadReturnsWarrantiesQuotesTimePayroll } from './pull/loadOperationalExtras';
 import { mapBranch, mapProduct, mapUser, normalizeSaleItem } from './pull/mappers';
-import { fetchChildRows } from './pull/childRows';
+import { collapseContentDuplicates, fetchChildRows, paymentFingerprint, saleItemFingerprint } from './pull/childRows';
 import { selectOperationalWarehouseRows } from '../../lib/teamWarehouses';
 import { normalizeTransferStatus } from '../localDb/repositories';
 
@@ -23,6 +23,11 @@ export const BOOTSTRAP_WINDOW_DAYS = 90;
 /** Tope de ventas por arranque (siempre <= 500). */
 export const BOOTSTRAP_SALES_LIMIT = 300;
 export const BOOTSTRAP_CASH_SESSIONS_LIMIT = 400;
+/**
+ * Referencia histórica: los movimientos de caja ya NO se topan aquí. Son tabla
+ * hija del arranque (se paginan hasta agotar por lote de sesiones) y un tope
+ * global recortaba movimientos en silencio, descuadrando el arqueo del turno.
+ */
 export const BOOTSTRAP_CASH_MOVEMENTS_LIMIT = 500;
 export const BOOTSTRAP_TRANSFERS_LIMIT = 200;
 export const BOOTSTRAP_PURCHASE_ORDERS_LIMIT = 200;
@@ -36,9 +41,12 @@ export const BOOTSTRAP_CUSTOMERS_LIMIT = 2000;
 export const BOOTSTRAP_REQUEST_BUDGET = 34;
 /**
  * Tablas hijas del arranque. Se paginan hasta agotar sus filas: su volumen lo
- * fija la selección padre (300 ventas / 200 extras), no el historial, y un
- * tope global por lote recortaba tickets con el total intacto pero sin líneas.
- * Por eso tampoco consumen el presupuesto de la ventana.
+ * fija la selección padre (300 ventas / 200 extras / las sesiones de la
+ * ventana), no el historial, y un tope global por lote recortaba tickets con
+ * el total intacto pero sin líneas. Por eso tampoco consumen el presupuesto de
+ * la ventana. `cash_movements` NO entra: ya no se topa (se agota paginando por
+ * lote de sesiones, 1.3.31) pero sigue contando como consulta de ventana para
+ * que el presupuesto siga reflejando el coste real del lote de turnos.
  */
 const BOOTSTRAP_CHILD_TABLES = new Set([
   'sale_items',
@@ -591,6 +599,13 @@ type SalesOptions = {
   sinceIso?: string;
   /** Keyset: solo ventas anteriores a esta fecha (historial bajo demanda). */
   beforeIso?: string | null;
+  /**
+   * Compañero del keyset: con `beforeIso` y `beforeId` el cursor es la tupla
+   * `(created_at, id)`. Solo por fecha, dos ventas con el mismo `created_at`
+   * (importaciones/migraciones) se pierden entre páginas: la página siguiente
+   * partía con `created_at < cursor` y se saltaba los empates.
+   */
+  beforeId?: string | null;
   refs?: SaleRefs;
 };
 
@@ -624,6 +639,7 @@ async function loadSaleRefs(supabase: any, companyId: string): Promise<SaleRefs>
   };
 }
 
+
 async function loadSales(branchId?: string, limit = 500, cashSessionIds?: string[], options: SalesOptions = {}) {
   const tenant = (options.tenant || await getActiveTenant()) as TenantLike;
   const supabase = options.client || getSupabase()!;
@@ -637,12 +653,20 @@ async function loadSales(branchId?: string, limit = 500, cashSessionIds?: string
       .from('sales')
       .select('*')
       .eq('company_id', tenant.companyId)
-      // A voided shift is deleted from the operator's point of view: neither
-      // the shift nor its tickets must reappear after a refresh.
+      // A voided SALE is deleted from the operator's point of view. The voided
+      // SHIFT, in contrast, is downloaded (1.3.31): its tickets are real and
+      // must stay anchored to their true shift instead of a synthesized ghost.
       .neq('status', 'voided')
       .order('created_at', { ascending: false });
     if (options.sinceIso) salesQ = salesQ.gte('created_at', options.sinceIso);
-    if (options.beforeIso) salesQ = salesQ.lt('created_at', options.beforeIso);
+    if (options.beforeIso && options.beforeId) {
+      // Keyset por tupla (created_at, id): los empates de fecha no se saltan.
+      salesQ = salesQ
+        .or(`created_at.lt.${options.beforeIso},and(created_at.eq.${options.beforeIso},id.lt.${options.beforeId})`)
+        .order('id', { ascending: false });
+    } else if (options.beforeIso) {
+      salesQ = salesQ.lt('created_at', options.beforeIso);
+    }
     if (branchId) salesQ = salesQ.eq('warehouse_id', branchId);
     if (cashSessionIds?.length) salesQ = salesQ.in('cash_session_id', cashSessionIds);
     // With a limit the range is bounded; the full-manual path keeps paging.
@@ -690,9 +714,19 @@ async function loadSales(branchId?: string, limit = 500, cashSessionIds?: string
   }
 
   return selectedSales.map((s:any) => {
-    const itemRows = itemsBySale.get(s.id) || [];
-    const pRows = paymentsBySale.get(s.id) || [];
+    const saleTotal = Number(s.total) || 0;
+    const itemRows = collapseContentDuplicates(itemsBySale.get(s.id) || [], saleItemFingerprint, (r: any) => {
+      const lineTotal = Number(r.line_total);
+      return Number.isFinite(lineTotal) ? lineTotal : (Number(r.unit_price) || 0) * (Number(r.quantity) || 0);
+    }, saleTotal);
+    const pRows = collapseContentDuplicates(paymentsBySale.get(s.id) || [], paymentFingerprint, (r: any) => {
+      return (Number(r.amount) || 0) * (Number(r.exchange_rate) || 1);
+    }, saleTotal);
     const payments = pRows.map((p:any) => ({
+      // La PK de la nube es la identidad del cobro: sin reenviarla, el estado
+      // local volvía a journalizar el pago con un id posicional nuevo y el
+      // materializador insertaba una fila adicional para el mismo cobro.
+      id: typeof p.id === 'string' && p.id ? p.id : undefined,
       // The database uses bank_transfer; the UI/domain model uses transfer.
       method: p.method === 'bank_transfer' ? 'transfer' : (p.method || 'cash'),
       amount: Number(p.amount) || 0,
@@ -768,7 +802,10 @@ type CashSessionOptions = {
   sinceIso?: string;
   sessionLimit?: number;
   movementSinceIso?: string;
+  /** Obsoleto desde 1.3.31: los movimientos se agotan paginando por lote. */
   movementLimit?: number;
+  /** 1.3.31: añade los turnos anulados de la ventana (marcados `cloudVoided`). */
+  includeVoided?: boolean;
   includeProfiles?: boolean;
   refs?: { employeeRows?: any[]; defaultCurrencyCode?: string };
 };
@@ -798,9 +835,22 @@ async function loadCashSessions(branchId?: string, options: CashSessionOptions =
   const defaultCurrencyCode = companyRes.data?.default_currency_code || 'CUP';
 
   const data: any[] = [];
-  if (options.sinceIso) {
+  // El filtro por sucursal se BAJA a la consulta: el tope de sesiones (400) se
+  // aplicaba sobre todas las cajas de la empresa y el post-filtro por almacén
+  // podía dejar la ventana de turnos vacía en empresas con cajas ajenas más
+  // recientes. Sin cajas en la sucursal no hay turnos que descargar.
+  const registerIdsForBranch = branchId
+    ? (registersRes.data || []).filter((r: any) => r.warehouse_id === branchId).map((r: any) => String(r.id))
+    : null;
+  const branchWithoutRegisters = Boolean(branchId && registerIdsForBranch && !registerIdsForBranch.length);
+  if (options.sinceIso && !branchWithoutRegisters) {
     // Turnos abiertos son imprescindibles para operar; el resto es ventana.
-    const { data: page, error } = await supabase
+    // Los ANULADOS se descargan aparte (`includeVoided`, 1.3.31): la ventana
+    // activa no debe llenarse de turnos muertos, pero el merge necesita sus
+    // filas REALES para anclar los tickets huérfanos. Excluirlos sin más era
+    // la causa del turno fantasma: Reportes sintetizaba un turno con la fecha
+    // del primer ticket que pasaba, distinto en cada refresco.
+    let sessionQ = supabase
       .from('cash_sessions')
       .select('*')
       .eq('company_id', tenant.companyId)
@@ -808,65 +858,77 @@ async function loadCashSessions(branchId?: string, options: CashSessionOptions =
       .or(`status.eq.open,opened_at.gte.${options.sinceIso}`)
       .order('opened_at', { ascending: false })
       .limit(options.sessionLimit ?? BOOTSTRAP_CASH_SESSIONS_LIMIT);
+    if (registerIdsForBranch) sessionQ = sessionQ.in('cash_register_id', registerIdsForBranch);
+    const { data: page, error } = await sessionQ;
     if (error) throw error;
     data.push(...(page || []));
-  } else {
+  } else if (!branchWithoutRegisters) {
     // Cash history is paginated as well; the previous 200-row cap made
     // older turns disappear from Reports while still existing in Supabase.
     const cashPageSize = 200;
     for (let from = 0; ; from += cashPageSize) {
-      const { data: page, error } = await supabase
+      let sessionQ = supabase
         .from('cash_sessions')
         .select('*')
         .eq('company_id', tenant.companyId)
-        // Cancelled shifts are fully purged: keeping the `voided` row would show
-        // them again in Reports and in the cash history.
         .neq('status', 'voided')
         .order('opened_at', { ascending: false })
         .range(from, from + cashPageSize - 1);
+      if (registerIdsForBranch) sessionQ = sessionQ.in('cash_register_id', registerIdsForBranch);
+      const { data: page, error } = await sessionQ;
       if (error) throw error;
       if (!page?.length) break;
       data.push(...page);
       if (page.length < cashPageSize) break;
     }
   }
-
-  const sessionIds=(data||[]).map((s:any)=>s.id).filter(Boolean);
-  // Los movimientos se paginan por sesión: PostgREST corta en 1000 filas por
-  // respuesta y un turno con muchas ventas en efectivo perdía movimientos.
-  const movementsBySession=new Map<string, any[]>();
-  if (options.movementSinceIso && options.movementLimit && options.movementLimit > 0) {
-    // Ventana de arranque: una sola consulta acotada por fecha y filas.
-    const { data: page, error } = await supabase.from('cash_movements').select('*')
+  // Anulados recientes (lápidas vivas): filas completas para que el merge las
+  // mostre como ANULADO con sus fechas e identidad verdaderas.
+  const voidedData: any[] = [];
+  if (options.sinceIso && options.includeVoided && !branchWithoutRegisters) {
+    let voidedQ = supabase
+      .from('cash_sessions')
+      .select('*')
       .eq('company_id', tenant.companyId)
-      .gte('created_at', options.movementSinceIso)
-      .order('created_at', { ascending: false })
-      .limit(options.movementLimit);
+      .eq('status', 'voided')
+      .gte('updated_at', options.sinceIso)
+      .order('opened_at', { ascending: false })
+      .limit(options.sessionLimit ?? BOOTSTRAP_CASH_SESSIONS_LIMIT);
+    if (registerIdsForBranch) voidedQ = voidedQ.in('cash_register_id', registerIdsForBranch);
+    const { data: page, error } = await voidedQ;
     if (error) throw error;
-    const sessionIdSet = new Set(sessionIds.map(String));
-    for (const movement of page || []) {
-      if (!sessionIdSet.has(String(movement.cash_session_id))) continue;
-      const list = movementsBySession.get(movement.cash_session_id) || [];
+    voidedData.push(...((page || []).map((s: any) => ({ ...s, __cloudVoided: true }))));
+  }
+
+  // Los movimientos también se piden para las lápidas: un turno anulado con
+  // ingresos/egresos debe mostrarse con su dinero, no vacío.
+  const sessionIds=[...(data || []), ...voidedData].map((s:any)=>s.id).filter(Boolean);
+  // Los movimientos se descargan por lote de sesiones y se agotan paginando:
+  // la consulta única con `.limit(movementLimit)` de la ventana recortaba en
+  // silencio los movimientos de los turnos más antiguos del lote y el faltante
+  // aparecía como descuadre del arqueo. `movementLimit` queda solo como
+  // referencia del contrato antiguo.
+  const movementsBySession=new Map<string, any[]>();
+  for (let i = 0; i < sessionIds.length; i += 50) {
+    const batch = sessionIds.slice(i, i + 50);
+    const rows = await fetchChildRows(
+      supabase,
+      'cash_movements',
+      'cash_session_id',
+      batch,
+      options.movementSinceIso ? { sinceColumn: 'created_at', sinceIso: options.movementSinceIso } : {}
+    );
+    for (const movement of rows) {
+      const key = String(movement.cash_session_id ?? '');
+      const list = movementsBySession.get(key) || [];
       list.push(movement);
-      movementsBySession.set(movement.cash_session_id, list);
+      movementsBySession.set(key, list);
     }
   }
-  for(let i=0;i<(options.movementSinceIso && options.movementLimit ? 0 : sessionIds.length);i+=50){
-    const batch=sessionIds.slice(i,i+50);
-    for(let from=0;;from+=500){
-      let mq = supabase.from('cash_movements').select('*')
-        .eq('company_id',tenant.companyId).in('cash_session_id',batch)
-        .order('created_at',{ascending:true});
-      if (options.movementSinceIso) mq = mq.gte('created_at', options.movementSinceIso);
-      const {data:page,error} = await mq.range(from,from+499);
-      if(error) throw error;
-      for(const movement of page||[]) {
-        const list=movementsBySession.get(movement.cash_session_id)||[];
-        list.push(movement);
-        movementsBySession.set(movement.cash_session_id,list);
-      }
-      if(!page||page.length<500) break;
-    }
+  // fetchChildRows ordena por id (cursor estable de paginación); la UI lista
+  // los movimientos por fecha, así que se reordena tras agrupar.
+  for (const list of movementsBySession.values()) {
+    list.sort((a: any, b: any) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
   }
   // Perfiles: solo los auth-user de este tenant (abridores de turno y cuentas
   // enlazadas a empleados). Antes se leían 5000 perfiles globales, lo que
@@ -883,7 +945,7 @@ async function loadCashSessions(branchId?: string, options: CashSessionOptions =
     }
   }
 
-  return (data||[]).filter((s:any)=>{
+  const mappedRows = [...(data || []), ...(voidedData || [])].filter((s:any)=>{
     const reg=registerMap.get(s.cash_register_id);
     return !branchId || reg?.warehouse_id===branchId;
   }).map((s:any):CashRegisterSession=>({
@@ -897,7 +959,11 @@ async function loadCashSessions(branchId?: string, options: CashSessionOptions =
       : undefined,
     openingBalance:Number(s.opening_amount)||0,
     openingAmount:Number(s.opening_amount)||0,
-    status:s.status || 'open',
+    // `voided` se traduce al estado de dominio 'cancelled' (el tipo local no
+    // conoce 'voided'; Reportes agrupa ambos como ANULADO). `cloudVoided`
+    // distingue el tombstone de la nube de una cancelación local.
+    status:(s.status === 'voided' ? 'cancelled' : (s.status || 'open')) as CashRegisterSession['status'],
+    ...(s.__cloudVoided ? { cloudVoided: true as const } : {}),
     employeeId:s.employee_id || undefined,
     userId:employeeUserMap.get(s.employee_id) || s.employee_id || s.opened_by || '',
     workerName:(s.metadata?.workerName || employeeMap.get(s.employee_id) || profileMap.get(s.opened_by)) || undefined,
@@ -928,7 +994,15 @@ async function loadCashSessions(branchId?: string, options: CashSessionOptions =
     auditStatus:s.metadata?.auditStatus || 'pending_review',
     auditNotes:s.metadata?.auditNotes || '',
     expectedBalance:s.metadata?.expectedBalance != null ? Number(s.metadata.expectedBalance) : (s.expected_cash == null ? undefined : Number(s.expected_cash)),
+    // 1.3.31: las lápidas del turno se proyectan. Antes `deleted_at` no se
+    // leía nunca: un turno borrado (o anulada en cascada por incidente)
+    // resucitaba como fila viva en cada arranque. Reportes ya filtra
+    // `deletedAt` y normaliza el estado `voided` a 'cancelled'.
+    deletedAt: s.deleted_at || undefined,
+    deletedBy: s.deleted_by || undefined,
+    deleteReason: s.delete_reason || (typeof s.metadata?.deleteReason === 'string' ? s.metadata.deleteReason : undefined),
   }));
+  return mappedRows;
 }
 
 export async function pullOpenCashSessionsFromSupabase() {
@@ -943,16 +1017,14 @@ export async function pullOpenCashSessionsFromSupabase() {
     // Un turno visible en línea debe quedar convertido en un snapshot local
     // utilizable sin red. El RPC devuelve la identidad básica, pero los
     // movimientos y las ventas viven en tablas separadas, por lo que los
-    // descargamos expresamente por cash_session_id.
-    const movementRes = sessionIds.length
-      ? await supabase
-          .from('cash_movements')
-          .select('*')
-          .eq('company_id', tenant.companyId)
-          .in('cash_session_id', sessionIds)
-          .order('created_at', { ascending: true })
-      : { data: [], error: null } as any;
-    if (movementRes.error) throw movementRes.error;
+    // descargamos expresamente por cash_session_id. Sin paginar, un turno con
+    // más de 1000 movimientos (tope PostgREST) perdía el resto en silencio.
+    const movementRows: any[] = [];
+    for (let i = 0; i < sessionIds.length; i += 50) {
+      movementRows.push(...await fetchChildRows(
+        supabase, 'cash_movements', 'cash_session_id', sessionIds.slice(i, i + 50)
+      ));
+    }
 
     // El turno abierto se reanuda con sus ventas, no con todo el historial.
     const transactions = sessionIds.length
@@ -967,7 +1039,7 @@ export async function pullOpenCashSessionsFromSupabase() {
     const inventory = inventoryResults.flat();
 
     const movementsBySession = new Map<string, any[]>();
-    for (const movement of movementRes.data || []) {
+    for (const movement of movementRows) {
       const list = movementsBySession.get(String(movement.cash_session_id)) || [];
       list.push(movement);
       movementsBySession.set(String(movement.cash_session_id), list);
@@ -1312,6 +1384,13 @@ export type BootstrapSnapshot = {
   bankCards: BankCard[];
   bankTransactions: BankTransaction[];
   transactions: Transaction[];
+  /**
+   * Turnos de la ventana, también los anulados en la nube: una lápida llega
+   * como fila real (estado 'cancelled' + `cloudVoided`) con sus fechas y
+   * movimientos verdaderos. Dejarla fuera era el incidente: el turno anulado
+   * nunca llegaba a la caché y Reportes sintetizaba un turno fantasma distinto
+   * sobre sus tickets en cada refresco (MARE, 1.3.31).
+   */
   cashSessions: CashRegisterSession[];
   transfers: InventoryTransfer[];
   warranties: Warranty[];
@@ -1325,7 +1404,26 @@ export type BootstrapSnapshot = {
   receiptConfig: any;
   storeConfig: any;
   lastTurnNumber: number;
-  window: { sinceIso: string; days: number; salesLimit: number; metrics: CloudPullMetrics };
+  /**
+   * Ventas anuladas en la nube dentro de la ventana (lápidas de `status`). El
+   * merge marca `deletedAt` en las copias locales; sin esto las cancelaciones
+   * hechas en otro dispositivo nunca convergían. `ok:false` = no se pudo leer,
+   * no purgar. (Los turnos anulados ya no necesitan lápidas: se descargan como
+   * filas con su estado real.)
+   */
+  voidedTombstones?: VoidedTombstones;
+  window: {
+    sinceIso: string;
+    days: number;
+    salesLimit: number;
+    metrics: CloudPullMetrics;
+    /**
+     * `true` cuando la ventana de ventas llegó COMPLETA (sin truncar por tope
+     * ni filtro de sucursal): el merge puede podar tickets locales antiguos que
+     * la nube ya no tiene. `undefined` en snapshots previos a 1.3.31.
+     */
+    salesWindowComplete?: boolean;
+  };
 };
 
 export type BootstrapData = {
@@ -1366,6 +1464,43 @@ async function runBootstrapSection<T>(
       status: status(false, label, 0, Date.now() - startedAt, { error: message }),
     };
   }
+}
+
+/**
+ * Lápidas de anulación: VENTAS canceladas en la nube dentro de la ventana. La
+ * tabla `sales` no tiene `deleted_at`: la anulación es `status='voided'`, y la
+ * descarga normal excluye ese estado, así que sin esta lista una venta anulada
+ * en otro dispositivo nunca se retiraba del local (tickets "que no se vendie-
+ * ron en este turno"). Se busca por `updated_at` (la anulación reescribe la
+ * fila), no por `created_at`. Los turnos anulados NO van aquí: desde 1.3.31 se
+ * descargan como filas reales con su estado y lápidas (`deleted_at`).
+ */
+export type VoidedTombstones = {
+  ok: boolean;
+  /** ids remotos (sales.id) anulados. */
+  saleIds: string[];
+  /** ids de ticket legibles (metadata.ticket_id) de esas ventas. */
+  ticketIds: string[];
+};
+
+async function loadVoidedTombstones(supabase: any, tenant: TenantLike, sinceIso: string): Promise<VoidedTombstones> {
+  const salesRes = await settlePaged((from, to) => supabase.from('sales').select('id,metadata')
+    .eq('company_id', tenant.companyId)
+    .eq('status', 'voided')
+    .gte('updated_at', sinceIso)
+    .order('id', { ascending: true })
+    .range(from, to));
+  if (!salesRes.ok) {
+    throw new Error(salesRes.error || 'No se pudieron leer las anulaciones');
+  }
+  const saleIds: string[] = [];
+  const ticketIds: string[] = [];
+  for (const row of salesRes.data || []) {
+    if (row?.id) saleIds.push(String(row.id));
+    const ticket = (row?.metadata && typeof row.metadata === 'object') ? row.metadata.ticket_id : null;
+    if (typeof ticket === 'string' && ticket) ticketIds.push(ticket);
+  }
+  return { ok: true, saleIds, ticketIds };
 }
 
 /**
@@ -1426,7 +1561,7 @@ export async function loadBootstrapData(options: BootstrapOptions = {}): Promise
   const productNameMap = () => new Map(refs.productRows.map((p:any) => [String(p.id), String(p.name)]));
   const warehouseNameMap = () => new Map(catalog.warehouses.map((w:any) => [String(w.id), String(w.name)]));
 
-  const [inventoryOutcome, salesOutcome, cashOutcome, transfersOutcome, banksOutcome, extrasOutcome, suppliersOutcome] = await Promise.all([
+  const [inventoryOutcome, salesOutcome, cashOutcome, tombstonesOutcome, transfersOutcome, banksOutcome, extrasOutcome, suppliersOutcome] = await Promise.all([
     runBootstrapSection<InventoryLevel[]>('inventory', 'Inventario', () =>
       loadInventory(options.branchId, { client: windowClient, tenant, productRows: refs.productRows }), []),
     runBootstrapSection<Transaction[]>('sales', 'Ventas recientes', () =>
@@ -1447,11 +1582,15 @@ export async function loadBootstrapData(options: BootstrapOptions = {}): Promise
         tenant,
         sinceIso,
         sessionLimit: BOOTSTRAP_CASH_SESSIONS_LIMIT,
+        includeVoided: true,
         movementSinceIso: sinceIso,
         movementLimit: BOOTSTRAP_CASH_MOVEMENTS_LIMIT,
         includeProfiles: false,
         refs: { employeeRows: refs.employeeRows, defaultCurrencyCode: refs.defaultCurrencyCode },
       }), []),
+    runBootstrapSection<VoidedTombstones>('tombstones', 'Ventas anuladas en la nube', () =>
+      loadVoidedTombstones(windowClient, tenant, sinceIso),
+      { ok: false, saleIds: [], ticketIds: [] }),
     runBootstrapSection<InventoryTransfer[]>('transfers', 'Transferencias', () =>
       loadTransfers(options.branchId, {
         client: windowClient,
@@ -1494,9 +1633,11 @@ export async function loadBootstrapData(options: BootstrapOptions = {}): Promise
     ),
   ]);
 
-  for (const outcome of [inventoryOutcome, salesOutcome, cashOutcome, transfersOutcome, banksOutcome, extrasOutcome, suppliersOutcome]) {
+  for (const outcome of [inventoryOutcome, salesOutcome, cashOutcome, tombstonesOutcome, transfersOutcome, banksOutcome, extrasOutcome, suppliersOutcome]) {
     sections[outcome.key] = outcome.status;
-    if (!outcome.status.ok) {
+    // Las lápidas son auxiliares: si no se pudieron leer, el merge simplemente
+    // no purga. Un fallo aquí NO degrada el arranque completo (report.ok).
+    if (!outcome.status.ok && outcome.key !== 'tombstones') {
       const entry = { section: outcome.key, label: outcome.status.label, message: outcome.status.error || 'Error desconocido' };
       errors.push(entry);
       detailErrors.push(entry);
@@ -1506,7 +1647,13 @@ export async function loadBootstrapData(options: BootstrapOptions = {}): Promise
   const banks = banksOutcome.value;
   const extras = extrasOutcome.value;
   const suppliersOrders = suppliersOutcome.value;
-  const cashSessions = cashOutcome.value;
+  const cashRows = cashOutcome.value;
+  // 1.3.31: las lápidas de turno viajan DENTRO de `cashSessions` (`cloudVoided`).
+  // Separarlas y no consumirlas era el bug: el turno anulado nunca llegaba a la
+  // caché y Reportes sintetizaba un turno fantasma sobre sus tickets.
+  const cashSessions = cashRows;
+  // Un turno anulado ya consumió su número: contarlo en el máximo evita que la
+  // próxima apertura repita la etiqueta «Turno-N» sobre otro turno.
   const lastTurnNumber = cashSessions.reduce((m:number,s:any)=>Math.max(m,Number(s.turnNumber)||0),0);
   const report: BootstrapReport = {
     ok: errors.length === 0,
@@ -1549,7 +1696,19 @@ export async function loadBootstrapData(options: BootstrapOptions = {}): Promise
       receiptConfig: catalog.receiptConfig,
       storeConfig: catalog.storeConfig,
       lastTurnNumber,
-      window: { sinceIso, days: BOOTSTRAP_WINDOW_DAYS, salesLimit: BOOTSTRAP_SALES_LIMIT, metrics },
+      voidedTombstones: tombstonesOutcome.value,
+      window: {
+        sinceIso,
+        days: BOOTSTRAP_WINDOW_DAYS,
+        salesLimit: BOOTSTRAP_SALES_LIMIT,
+        metrics,
+        // Ventana completa = llegó TODO lo que la nube tiene en 90 días para la
+        // empresa entera. Con filtro de sucursal o sección caída no se puede
+        // afirmar, y el merge no poda por ausencia.
+        salesWindowComplete: salesOutcome.status.ok
+          && !options.branchId
+          && salesOutcome.status.rows < BOOTSTRAP_SALES_LIMIT,
+      },
     },
     metrics,
     report,
@@ -1564,6 +1723,11 @@ export function clampHistoryLimit(limit?: number): number {
 export type HistoryPageParams = {
   table: HistoryTable | string;
   beforeIso?: string | null;
+  /**
+   * Segundo componente del cursor: con `beforeId` el corte es la tupla
+   * (cursor, id) y las filas empatadas en fecha ya no se pierden entre páginas.
+   */
+  beforeId?: string | null;
   limit?: number;
   branchId?: string;
   supabase?: any;
@@ -1573,6 +1737,8 @@ export type HistoryPageParams = {
 export type HistoryPage = {
   rows: any[];
   nextBefore: string | null;
+  /** Cursor (fecha, id) de la siguiente página. */
+  nextBeforeId: string | null;
   hasMore: boolean;
   cursorColumn: string;
 };
@@ -1594,9 +1760,19 @@ export async function loadHistoryPage(params: HistoryPageParams): Promise<Histor
   if (!supabase) throw new Error('Supabase no está configurado.');
 
   let q = supabase.from(key).select('*').eq('company_id', tenant.companyId);
-  if (key === 'sales' || key === 'cash_sessions') q = q.neq('status', 'voided');
+  // Ventas anuladas fuera del historial; turnos anulados NO (1.3.31): el
+  // paginador de turnos debe ver los ANULADOS con su identidad real.
+  if (key === 'sales') q = q.neq('status', 'voided');
   if (params.branchId && key === 'sales') q = q.eq('warehouse_id', params.branchId);
-  if (params.beforeIso) q = q.lt(column, params.beforeIso);
+  if (params.beforeIso && params.beforeId) {
+    // Keyset por tupla (fecha, id): solo por fecha, las filas empatadas en el
+    // cursor se saltaban entre páginas (importaciones/migraciones).
+    q = q
+      .or(`${column}.lt.${params.beforeIso},and(${column}.eq.${params.beforeIso},id.lt.${params.beforeId})`)
+      .order('id', { ascending: false });
+  } else if (params.beforeIso) {
+    q = q.lt(column, params.beforeIso);
+  }
   q = q.order(column, { ascending: false }).limit(limit + 1);
 
   const { data, error } = await q;
@@ -1606,17 +1782,19 @@ export async function loadHistoryPage(params: HistoryPageParams): Promise<Histor
   const hasMore = fetched.length > limit;
   const last = rows[rows.length - 1];
   const nextBefore = last ? (typeof last[column] === 'string' ? last[column] : null) : null;
-  return { rows, nextBefore, hasMore, cursorColumn: column };
+  const nextBeforeId = last?.id ? String(last.id) : null;
+  return { rows, nextBefore, nextBeforeId, hasMore, cursorColumn: column };
 }
 
 /** Ventas (dominio) para el paginador de Reportes: keyset por created_at. */
 export async function pullSalesHistoryPage(options: {
   beforeIso?: string | null;
+  beforeId?: string | null;
   limit?: number;
   branchId?: string;
   supabase?: any;
   tenant?: TenantLike;
-} = {}): Promise<{ transactions: Transaction[]; nextBefore: string | null; hasMore: boolean }> {
+} = {}): Promise<{ transactions: Transaction[]; nextBefore: string | null; nextBeforeId: string | null; hasMore: boolean }> {
   const limit = clampHistoryLimit(options.limit);
   const tenant = (options.tenant || await getActiveTenant()) as TenantLike;
   const supabase = options.supabase || getSupabase();
@@ -1625,11 +1803,12 @@ export async function pullSalesHistoryPage(options: {
     client: supabase,
     tenant,
     beforeIso: options.beforeIso ?? null,
+    beforeId: options.beforeId ?? null,
   });
   const hasMore = transactions.length > limit;
   const page = hasMore ? transactions.slice(0, limit) : transactions;
   const last = page[page.length - 1];
-  return { transactions: page, nextBefore: last?.date || null, hasMore };
+  return { transactions: page, nextBefore: last?.date || null, nextBeforeId: last?.remoteId || null, hasMore };
 }
 
 export async function pullBranchInventoryFromSupabase(branchId?: string) {

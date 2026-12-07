@@ -41,6 +41,7 @@ import type {
   Transaction
 } from "../../types";
 import type { LocalDbDriver, LocalRow, LocalTable } from "./contract";
+import { canonicalTransferId } from "./importLegacy";
 import {
   getLocalDbSourceMode,
   isLocalDbSourceForced,
@@ -321,16 +322,29 @@ export async function hydrateFromLocalDb(
     // omiten en lugar de inventar filas engañosas; el historial completo
     // llega por la autocuración del arranque cuando hay conexión.
     const itemsByParent = new Map<string, LocalRow[]>();
+    const indexItem = (key: string, item: LocalRow) => {
+      if (!key) return;
+      const list = itemsByParent.get(key);
+      if (list) {
+        if (!list.includes(item)) list.push(item);
+      } else {
+        itemsByParent.set(key, [item]);
+      }
+    };
     for (const item of liveRows(transferItemRows)) {
       const parentId = typeof item.transfer_id === "string" ? item.transfer_id : "";
       if (!parentId) continue;
-      const list = itemsByParent.get(parentId) || [];
-      list.push(item);
-      itemsByParent.set(parentId, list);
+      indexItem(parentId, item);
+      // Los traslados legados conservan el id del documento en la fila padre
+      // mientras la nube los identifica por la operación: el hijo puede llegar
+      // por cualquiera de las dos claves y sin esta segunda entrada el padre
+      // aparecía "sin detalle" y se omitía del historial.
+      indexItem(canonicalTransferId(item), item);
     }
     const transfers = liveRows(transferRows)
       .map((row) => {
-        const children = itemsByParent.get(row.id) || [];
+        const children =
+          itemsByParent.get(row.id) || itemsByParent.get(canonicalTransferId(row)) || [];
         // Un padre sin producto y sin hijos es una fila de la nube sin detalle.
         if (!row.product_id && children.length === 0) return null;
         const source =

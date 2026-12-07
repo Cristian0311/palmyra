@@ -10,6 +10,7 @@ import { resolve } from "node:path";
  * (a) una tabla caída no vacía el resto ni borra la caché local;
  * (b) ámbito local vacío + filas remotas → descarga completa (autocuración);
  * (c) arranque offline → se muestra la copia local sin gastar red.
+ * (d) las lápidas de turno anulado convergen y no reviven nada.
  */
 
 (globalThis as any).__VITE_ENV__ = {};
@@ -419,4 +420,37 @@ test('merge con informe: sección fallida conserva la caché; sección ok reempl
   assert.deepEqual((merged.branches as any[]).map(b => b.id), ['wh-remote']);
   // Los merges aditivos (bancos) nunca borran filas locales por una respuesta vacía.
   assert.deepEqual((merged.bankCards as any[]).map(b => b.id), ['bank-local']);
+});
+
+/**
+ * (1.3.31) Un turno anulado en otro dispositivo debía llegar como fila real.
+ * Cuando `loadBootstrapData` las separaba en `voidedSessions` y nadie la
+ * consumía, el turno seguía abierto aquí y Reportes reconstruía un turno
+ * fantasma sobre sus tickets — con otras fechas y otros productos en cada
+ * refresco. Estos tests fijan que la lápida converge y que no revive nada.
+ */
+test('la lápida de un turno anulado en la nube gana sobre la copia local abierta', () => {
+  const localOpen = { id: 'sess-1', branchId: 'wh-1', status: 'open', openedAt: isoAgo(2), openingBalance: 50, movements: [] };
+  const tombstone = {
+    id: 'sess-1', branchId: 'wh-1', status: 'cancelled', cloudVoided: true, turnNumber: 9,
+    openedAt: isoAgo(2), closedAt: isoAgo(1), openingBalance: 50,
+    movements: [{ id: 'mov-9', sessionId: 'sess-1', type: 'expense', amount: 10, currencyCode: 'USD' }],
+  };
+  const merged = mergeBootstrapSnapshot(
+    { cashSessions: [tombstone], lastTurnNumber: 9 },
+    emptyState({ cashSessions: [localOpen] }) as any
+  );
+  const sessions = merged.cashSessions as any[];
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0].status, 'cancelled', 'la anulación de la nube converge en este equipo');
+  assert.equal(sessions[0].cloudVoided, true);
+  assert.deepEqual(sessions[0].movements.map((m: any) => m.id), ['mov-9'], 'la lápida trae su dinero');
+  assert.equal(merged.lastTurnNumber, 9, 'el número del turno anulado queda consumido');
+
+  // Lo contrario: un turno anulado AQUÍ no revive porque la nube aún lo muestre vivo.
+  const revived = mergeBootstrapSnapshot(
+    { cashSessions: [{ ...tombstone, status: 'open', cloudVoided: undefined }] },
+    emptyState({ cashSessions: [{ ...localOpen, status: 'cancelled' }] }) as any
+  );
+  assert.equal((revived.cashSessions as any[])[0].status, 'cancelled', 'la cancelación local es persistente');
 });

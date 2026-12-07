@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { matchesReportDateFilter } from './utils/reportDateFilter';
+import { getCompletedTransactionsForSession } from './utils/reportSessionCalculations';
 import { findSessionEmployeeUser } from '../../services/employeeCompensation';
 import { getSessionTurnLabel } from './utils/sessionTurnLabels';
 import type {
@@ -43,6 +44,13 @@ type AggregatedPayrollRow = {
 
 export function useReportsPayroll(params: {
   closedSessions: CashRegisterSession[];
+  /**
+   * Turnos conciliados completos. La nómina debe usar la MISMA atribución que
+   * el listado y el detalle: sin ella, un ticket heredado sin `sessionId` se
+   * imputaba por ventana en cada turno solapado y sus comisiones se pagaban
+   * dos veces.
+   */
+  allSessions?: readonly CashRegisterSession[];
   salarySettlements: SalarySettlement[];
   transactions: Transaction[];
   userById: Map<string, User>;
@@ -57,6 +65,7 @@ export function useReportsPayroll(params: {
 }) {
   const {
     closedSessions,
+    allSessions,
     salarySettlements,
     transactions,
     userById,
@@ -78,15 +87,12 @@ export function useReportsPayroll(params: {
       const turnLabel = getSessionTurnLabel(session, sessionTurnMap);
       // Payroll must never count voided/refunded/pending tickets as completed sales.
       // Reports can contain a broader transaction cache than the active POS.
-      const sessionOpenMs = new Date(session.openedAt).getTime();
-      const sessionCloseMs = session.closedAt ? new Date(session.closedAt).getTime() : Infinity;
-      const sessionTx = transactions.filter(tx => {
-        if (tx.status !== 'completed' || tx.deletedAt || String(tx.notes || '').startsWith('AJUSTE_')) return false;
-        if (tx.sessionId === session.id) return true;
-        if (tx.sessionId || tx.branchId !== session.branchId) return false;
-        const txTime = new Date(tx.date).getTime();
-        return Number.isFinite(txTime) && txTime >= sessionOpenMs && txTime <= sessionCloseMs;
-      });
+      // Autoridad única de atribución (turno = tickets estancados + dueño
+      // determinista para los heredados). Antes la nómina reimplementaba la
+      // ventana con `tx.date` (instante de creación, no fecha de negocio) y sin
+      // exclusividad: el mismo ticket podía computar en dos turnos y sus
+      // comisiones pagarse dos veces.
+      const sessionTx = getCompletedTransactionsForSession(session, transactions, allSessions);
       const totalSales = sessionTx.reduce((sum, tx) => sum + Math.max(0, Number(tx.total) || 0), 0);
       const totalItems = sessionTx.reduce(
         (sum, tx) => sum + (tx.items || []).reduce((itemsSum, item) => itemsSum + Math.max(0, Number(item.quantity) || 0), 0),
