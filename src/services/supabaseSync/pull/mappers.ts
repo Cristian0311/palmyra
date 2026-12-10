@@ -1,6 +1,11 @@
 import type { Branch, Product, User } from '../../../types';
 
 export function mapProduct(p: any, barcode?: string, kitComponents: any[] = []): Product {
+  // La nube guarda la comisión en dos columnas según el tipo; la app usa un
+  // solo campo. La fija tiene prioridad porque es la que paga la nómina en
+  // modo `fixed_product` cuando ambas columnas traen valor.
+  const commissionFixed = Number(p.commission_fixed) || 0;
+  const commissionPercent = Number(p.commission_percent) || 0;
   return {
     id: p.id,
     name: p.name,
@@ -11,8 +16,8 @@ export function mapProduct(p: any, barcode?: string, kitComponents: any[] = []):
     margin: (Number(p.price) || 0) - (Number(p.cost) || 0),
     categoryId: p.category_id || '',
     color: p.device_color || 'bg-rose-50 text-rose-700',
-    commissionValue: Number(p.commission_fixed) || 0,
-    commissionType: 'fixed',
+    commissionValue: commissionFixed > 0 ? commissionFixed : commissionPercent,
+    commissionType: commissionFixed > 0 || commissionPercent <= 0 ? 'fixed' : 'percentage',
     unit: p.base_unit || 'unidad',
     status: p.status || 'active',
     minStockAlert: Number(p.minimum_stock) || 0,
