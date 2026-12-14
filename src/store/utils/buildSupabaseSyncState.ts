@@ -4,6 +4,7 @@ import { getOfflineQueue } from "../../services/offlineQueue";
 import { replaceRemoteRecords } from "./replaceRemoteRecords";
 import { mergeUnique, applySessionBusinessDate } from "./syncMerges";
 import { collectPendingInventoryKeys } from "./offlineProtection";
+import { archivedProductIdSet, isArchivedProduct, removeArchivedProducts } from "../../utils/catalogVisibility";
 
 type SyncSnapshot = any;
 
@@ -100,6 +101,12 @@ const mergedReturns = Array.isArray(data.returns) && data.returns.length > 0
   : mergedReturnsRaw;
 
 // --- 6. Inventario (Deduplicación por combinación única) ---
+// Borrar un producto no borra su fila en la nube: `palmyra_archive_product` deja
+// `status='archived'` y la fila sigue llegando en cada pull. Esos ids se vetan del
+// catálogo y de su stock, que es lo que `deleteProduct` hace en el equipo que
+// borra; sin el veto, el producto reaparece en los demás equipos tras sincronizar.
+const archivedProductIds = archivedProductIdSet(data.products);
+
 // An empty inventory response during reconnect is not authoritative:
 // keep the last local snapshot instead of blanking the POS.
 const hasRemoteInventory = Array.isArray(data.inventory) && data.inventory.length > 0;
@@ -142,6 +149,7 @@ if (data.inventory && data.inventory.length > 0) {
     )
   );
   mergedInventory = mergedInventory.filter(inv => {
+    if (archivedProductIds.has(String(inv.productId))) return false;
     const key = `${inv.productId}_${inv.branchId}_${inv.variantLabel || ''}`;
     return supabaseInvKeys.has(key) || pendingInventoryKeys.has(key);
   });
@@ -157,10 +165,12 @@ const mergedProducts = mergeUnique(data.products, state.products || []);
 // Keep it until its durable product operation is confirmed remotely.
 const finalProducts = Array.isArray(data.products)
   ? mergedProducts.filter(p =>
+      !archivedProductIds.has(String(p.id)) &&
+      !isArchivedProduct(p) &&
       !pendingProductDeleteIds.has(p.id) &&
-      (data.products.some((sp: any) => sp.id === p.id) || pendingProductIds.has(p.id))
+      (data.products.some((sp: any) => sp.id === p.id && !isArchivedProduct(sp)) || pendingProductIds.has(p.id))
     )
-  : mergedProducts;
+  : removeArchivedProducts(mergedProducts, archivedProductIds);
 
 const mergedCategories = mergeUnique(data.categories, state.categories || []);
 const finalCategories = (Array.isArray(data.categories) && data.categories.length > 0)

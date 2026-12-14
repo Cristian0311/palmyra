@@ -2,6 +2,7 @@ import type { ExcelExportData } from '../types';
 import type { Product, SalarySettlement, Transaction, User } from '../../../types';
 import { findSessionEmployeeUser } from '../../../services/employeeCompensation';
 import { getCompletedTransactionsForSession } from '../../../modules/reports/utils/reportSessionCalculations';
+import { buildExcelTurnLabels, excelTurnCell } from '../turnLabels';
 
 interface CommissionBucket {
   name: string;
@@ -16,6 +17,7 @@ function emptyBucket(name: string): CommissionBucket {
 export function generatePayrollSheet(data: ExcelExportData): any[][] {
   const { salarySettlements = [], cashSessions = [], allSessions = [], transactions = [], products = [], baseCurrency, users = [] } = data;
   const compensation = data.companyCompensation || { mode: 'fixed_product' as const, percentRate: 0 };
+  const turnLabels = buildExcelTurnLabels(cashSessions, allSessions);
   const baseCode = baseCurrency?.code || 'CUP';
   const userById = new Map(users.map(user => [user.id, user]));
   const userByEmployeeId = new Map(users.filter(user => user.employeeId).map(user => [String(user.employeeId), user]));
@@ -137,7 +139,7 @@ export function generatePayrollSheet(data: ExcelExportData): any[][] {
     const date = closingDate ? new Date(closingDate) : null;
 
     rows.push([
-      settlement?.id || (session.turnNumber ? `#${session.turnNumber}` : session.id),
+      settlement ? `${excelTurnCell(session, turnLabels)} · ${settlement.id}` : excelTurnCell(session, turnLabels),
       date && !Number.isNaN(date.getTime()) ? date : null,
       settlement?.userName || session.workerName || primaryEmployee?.name || 'Vendedor',
       Number(baseSalary.toFixed(2)),

@@ -1,8 +1,10 @@
 import type { ExcelExportData } from '../types';
 import { sessionListTotals } from '../../../components/reports/sessionListTotals';
+import { buildExcelTurnLabels, excelTurnCell } from '../turnLabels';
 
 export function generateSessionsSheet(data: ExcelExportData): any[][] {
   const { cashSessions = [], allSessions = [], branches = [], transactions = [], baseCurrency, currencies = [] } = data;
+  const turnLabels = buildExcelTurnLabels(cashSessions, allSessions);
   const baseCode = baseCurrency?.code || 'CUP';
   const branchById = new Map(branches.map(branch => [branch.id, branch]));
   const rateByCode = new Map(currencies.map(currency => [currency.code, Number(currency.rateToBase) || 1]));
@@ -67,7 +69,7 @@ export function generateSessionsSheet(data: ExcelExportData): any[][] {
     }
 
     rows.push([
-      session.turnNumber ? `#${session.turnNumber}` : session.id,
+      excelTurnCell(session, turnLabels),
       branchName,
       worker,
       openedDate,

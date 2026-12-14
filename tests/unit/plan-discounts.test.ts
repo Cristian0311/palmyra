@@ -11,7 +11,11 @@ import {
   planDiscountBadge,
 } from "../../src/config/planPricing";
 
-const source = (path: string) => readFileSync(join(process.cwd(), path), "utf8");
+// El checkout de Windows escribe CRLF (core.autocrlf=true, sin .gitattributes) y
+// este archivo compara literales de varias líneas: sin normalizar, el literal
+// "\n" nunca encuentra al "catch {" aunque el código sea idéntico.
+const source = (path: string) =>
+  readFileSync(join(process.cwd(), path), "utf8").replace(/\r\n?/g, "\n");
 
 test("clampDiscountPercent accepts only whole percentages from 0 to 90", () => {
   assert.equal(clampDiscountPercent(50), 50);

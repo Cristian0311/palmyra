@@ -1,7 +1,9 @@
 import type { ExcelExportData } from "../types";
+import { buildExcelTurnLabels, excelTurnCell } from '../turnLabels';
 
 export function generateCashMovementsSheet(data: ExcelExportData): any[][] {
-  const { cashSessions = [], branches = [], currencies = [], baseCurrency } = data;
+  const { cashSessions = [], allSessions = [], branches = [], currencies = [], baseCurrency } = data;
+  const turnLabels = buildExcelTurnLabels(cashSessions, allSessions);
   const baseCode = baseCurrency?.code || 'CUP';
   const branchById = new Map(branches.map(branch => [branch.id, branch]));
   const rateByCode = new Map<string, number>(currencies.map(currency => [currency.code, Number(currency.rateToBase) || 1]));
@@ -25,7 +27,7 @@ export function generateCashMovementsSheet(data: ExcelExportData): any[][] {
   for (const session of cashSessions) {
     const branchName = branchById.get(session.branchId)?.name || 'Sucursal';
     const workerName = session.workerName || 'Cajero';
-    const turnLabel = session.turnNumber ? `#${session.turnNumber}` : session.id;
+    const turnLabel = excelTurnCell(session, turnLabels);
 
     for (const movement of session.movements || []) {
       const date = movement.date ? new Date(movement.date) : null;

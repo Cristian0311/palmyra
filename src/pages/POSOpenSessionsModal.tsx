@@ -1,12 +1,13 @@
 import { useEffect } from "react";
 import { Search, Wifi, WifiOff, RefreshCw, Plus, Minus, CreditCard, Receipt, Trash2, ShoppingCart, ShieldCheck, DollarSign, Banknote, QrCode, ArrowLeftRight, UserPlus, X, Lock, Unlock, Camera, AlertCircle, TrendingUp, Wallet, MessageSquare, Mail, HelpCircle, Calculator, ArrowRight, Package, User, RotateCcw, Printer, Bluetooth, Usb, Smartphone, Send, Copy, Check, CheckCircle, Share2, Store, ChevronDown, ChevronUp, Filter } from "lucide-react";
 import { cn, generateId } from "../lib/utils";
+import { getTurnOrdinal } from "../modules/reports/utils/sessionTurnLabels";
 import EmployeeAvatar from "../components/team/EmployeeAvatar";
 
 type ModalProps = Record<string, any>;
 
 export default function POSOpenSessionsModal(props: ModalProps) {
-  const { branches, isOnline, isRefreshingOpenSessions, joiningSessionId, openSessionsForResume, refreshOpenSessions, setJoiningSessionId, setJoiningSessionPassword, setPosError, setShowOpenSessionsModal, showOpenSessionsModal } = props;
+  const { branches, isOnline, isRefreshingOpenSessions, joiningSessionId, openSessionsForResume, refreshOpenSessions, sessionTurnLabels, setJoiningSessionId, setJoiningSessionPassword, setPosError, setShowOpenSessionsModal, showOpenSessionsModal } = props;
   // Sin red no podemos distinguir «no hay turnos» de «no se pudo consultar»:
   // mostramos un estado recuperable en lugar de una lista vacía engañosa.
   const offlineEmptyState = isOnline === false && (openSessionsForResume || []).length === 0;
@@ -51,7 +52,7 @@ export default function POSOpenSessionsModal(props: ModalProps) {
                         const openedLabel = session.openedAt ? new Date(session.openedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—";
                         return (
                           <div key={session.id} className="grid grid-cols-[auto,minmax(0,1fr),auto] items-center gap-2 rounded-xl border border-base bg-subtle px-2 py-2">
-                            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-secondary border border-base text-[10px] font-black text-primary shadow-xs tabular-nums">T{session.turnNumber || "—"}</div>
+                            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-secondary border border-base text-[10px] font-black text-primary shadow-xs tabular-nums">T{getTurnOrdinal(session, sessionTurnLabels) ?? "—"}</div>
                             <div className="flex min-w-0 items-center gap-2">
                               <EmployeeAvatar name={session.workerName || "Administrador"} seed={session.userId || session.workerName || session.id} size="sm" inShift className="!h-7 !w-7 !rounded-lg !text-[9px]" />
                               <div className="min-w-0"><p className="truncate text-[11px] sm:text-xs font-black text-primary" title={session.workerName || "Administrador"}>{session.workerName || "Administrador"}</p><div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[9px] font-bold text-muted"><span className="truncate max-w-full">{branchName}</span><span>·</span><span className="whitespace-nowrap tabular-nums">Abierto {openedLabel}</span></div></div>

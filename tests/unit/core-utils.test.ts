@@ -120,12 +120,12 @@ test('expected cash is calculated in base currency without counting transfers', 
 });
 
 
-test('reports preserve persisted turn numbers after a lower turn disappears', () => {
+test('la numeración queda densa aunque el contador de la nube salte números', () => {
   const sessions = [
     { id: 's3', turnNumber: 3, status: 'closed', branchId: 'w1', openedAt: '2026-10-03T10:00:00Z', userId: 'u1', openingBalance: 0 } as any,
     { id: 's12', turnNumber: 12, status: 'closed', branchId: 'w1', openedAt: '2026-10-12T10:00:00Z', userId: 'u1', openingBalance: 0 } as any,
   ];
   const map = buildSessionTurnMap(sessions);
-  assert.equal(map.get('s3'), 'Turno-3');
-  assert.equal(map.get('s12'), 'Turno-12');
+  assert.equal(map.get('s3'), 'Turno-1');
+  assert.equal(map.get('s12'), 'Turno-2');
 });

@@ -10,6 +10,7 @@ import { getOfflineQueue, enqueueOfflineItem } from '../../services/offlineQueue
 import { flushLocalStateStorage, clearLocalStateStorage } from '../../services/localStateStorage';
 import { signInSaaSAccount, signOutSaaSAccount, loadSaaSContext } from '../../services/saas';
 import { INITIAL_USERS, INITIAL_CURRENCIES, INITIAL_FISCAL_CONFIGS } from '../storeInitialData';
+import { archivedProductIdSet, removeArchivedProducts } from '../../utils/catalogVisibility';
 
 type StoreSet = (
   partial: Partial<AppState> | ((state: AppState) => Partial<AppState>)
@@ -289,10 +290,15 @@ export function createAuthActions(set: StoreSet, get: StoreGet): any {
       };
 
       // Update local state
+      const importedArchivedIds = archivedProductIdSet(d.products);
       set({
         categories: d.categories || [],
-        products: d.products || [],
-        inventory: d.inventory || [],
+        // Un respaldo no reabre un borrado: la nube guarda el producto con
+        // `status='archived'` y la app no tiene RPC para des-archivar, así que
+        // admitirlo aquí lo convertiría en una fila fantasma que el siguiente
+        // pull vuelve a quitar.
+        products: removeArchivedProducts(d.products || [], importedArchivedIds),
+        inventory: (d.inventory || []).filter((level: any) => !importedArchivedIds.has(String(level?.productId))),
         branches: d.branches || [],
         currencies: d.currencies || [],
         customers: d.customers || [],

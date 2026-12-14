@@ -1,13 +1,16 @@
 import type { ExcelExportData } from './types';
 import { normalizeBusinessDateYMD } from '../dateUtils';
 import { completedSales } from './summarySheet';
+import { buildExcelTurnLabels } from './turnLabels';
+import { getSessionTurnLabel } from '../../modules/reports/utils/sessionTurnLabels';
 
 function formatMoneyLabel(amount: number, currencyCode: string): string {
   return `${(Number(amount) || 0).toLocaleString('es-CU', { maximumFractionDigits: 2 })} ${currencyCode}`;
 }
 
 export function generateSalesSheet(data: ExcelExportData): any[][] {
-  const { customers = [], users = [], branches = [], baseCurrency, currencies = [], cashSessions = [] } = data;
+  const { customers = [], users = [], branches = [], baseCurrency, currencies = [], cashSessions = [], allSessions = [] } = data;
+  const turnLabels = buildExcelTurnLabels(cashSessions, allSessions);
   const baseCode = baseCurrency?.code || 'CUP';
   const branchById = new Map(branches.map(branch => [branch.id, branch]));
   const userById = new Map(users.map(user => [user.id, user]));
@@ -54,7 +57,7 @@ export function generateSalesSheet(data: ExcelExportData): any[][] {
     const customer = transaction.customerId ? customerById.get(transaction.customerId) : undefined;
     const session = transaction.sessionId ? sessionById.get(transaction.sessionId) : undefined;
     const sessionLabel = session
-      ? `Turno ${session.turnNumber ? `#${session.turnNumber}` : session.id}`
+      ? getSessionTurnLabel(session, turnLabels)
       : transaction.sessionId || 'Sin turno';
 
     // La exportación fecha cada ticket con el día de negocio elegido en caja.

@@ -3,14 +3,11 @@ import type { CashRegisterSession } from '../../../types';
 const TURN_LABEL_PREFIX = 'Turno-';
 /** Etiqueta de último recurso: nunca se muestra el UUID de la sesión. */
 const TURN_LABEL_FALLBACK = 'Turno';
+const VOIDED_TURN_LABEL = 'Turno anulado';
 
 export type TurnLabelMap = ReadonlyMap<string, string | number>;
 
-/** Número de turno confirmado por el servidor, o null si aún no existe. */
-export function persistedTurnNumber(session: Pick<CashRegisterSession, 'turnNumber'>): number | null {
-  const value = Number(session.turnNumber);
-  return Number.isFinite(value) && value > 0 ? Math.trunc(value) : null;
-}
+const VOIDED_STATUSES = new Set(['cancelled', 'canceled', 'voided']);
 
 function openedAtTime(session: CashRegisterSession): number {
   const value = Date.parse(session.openedAt || session.closedAt || '');
@@ -26,31 +23,56 @@ export function compareSessionsChronologically(a: CashRegisterSession, b: CashRe
 }
 
 /**
- * Etiqueta visible de cada sesión. Usa el turno persistido cuando existe; si el
- * turno aún no se confirmó (offline) se deriva una posición secuencial 1-based
- * en orden cronológico, evitando colisionar con turnos ya persistidos.
+ * Un turno está anulado aunque la fila siga viva. El servidor escribe `voided`,
+ * el dominio `cancelled`, y una lápida descargada de la nube marca `cloudVoided`
+ * sobre una fila que todavía dice `closed`.
+ */
+export function isVoidedTurn(session: Pick<CashRegisterSession, 'status' | 'cloudVoided'>): boolean {
+  if (session?.cloudVoided) return true;
+  return VOIDED_STATUSES.has(String(session?.status || '').toLowerCase());
+}
+
+/**
+ * Turnos que reciben número y aparecen en los listados de Reportes.
+ *
+ * Quedan fuera los anulados, los borrados y las filas de apoyo (`recovered`)
+ * reconstruidas desde tickets huérfanos: el dueño no debe leer un turno que su
+ * caja nunca registró. `turn_number` del servidor tampoco sirve como etiqueta —
+ * es un contador global de la plataforma (`settings.id = 'global'`), compartido
+ * por todas las empresas, y solo se recompacta cuando alguien toca `deleted_at`.
+ * Un negocio con 9 turnos reales llegó a mostrar «Turno-450» por esa razón.
+ */
+export function isReportableTurn(session: CashRegisterSession): boolean {
+  if (!session?.id) return false;
+  if (session.deletedAt || session.recovered) return false;
+  return !isVoidedTurn(session);
+}
+
+/**
+ * Etiqueta visible: numeración densa `Turno-1..N` sobre los turnos reportables,
+ * en orden cronológico (el primero que se abrió es el 1). No depende del orden
+ * del array de entrada ni del filtro activo, así la misma lista numera igual en
+ * pantalla, en Excel y en el ticket impreso.
  */
 export function buildSessionTurnLabelMap(sessions: CashRegisterSession[]): Map<string, string> {
   const labels = new Map<string, string>();
-  const reserved = new Set<number>();
-  sessions.forEach(session => {
-    const persisted = persistedTurnNumber(session);
-    if (persisted !== null) reserved.add(persisted);
-  });
-
-  [...sessions].sort(compareSessionsChronologically).forEach((session, index) => {
-    const persisted = persistedTurnNumber(session);
-    if (persisted !== null) {
-      labels.set(session.id, `${TURN_LABEL_PREFIX}${persisted}`);
-      return;
-    }
-    let sequential = index + 1;
-    while (reserved.has(sequential)) sequential += 1;
-    reserved.add(sequential);
-    labels.set(session.id, `${TURN_LABEL_PREFIX}${sequential}`);
-  });
-
+  sessions
+    .filter(isReportableTurn)
+    .sort(compareSessionsChronologically)
+    .forEach((session, index) => labels.set(session.id, `${TURN_LABEL_PREFIX}${index + 1}`));
   return labels;
+}
+
+/**
+ * Entero del turno para superficies que no llevan el prefijo: columnas de Excel
+ * (ordenable) y el badge «T12» del POS. `null` si el turno no está numerado.
+ */
+export function getTurnOrdinal(session: CashRegisterSession, labels?: TurnLabelMap): number | null {
+  const label = labels?.get(session.id);
+  if (label === undefined || label === null || label === '') return null;
+  if (typeof label === 'number') return Number.isFinite(label) && label > 0 ? Math.trunc(label) : null;
+  const value = Number(String(label).replace(TURN_LABEL_PREFIX, '').trim());
+  return Number.isFinite(value) && value > 0 ? Math.trunc(value) : null;
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -77,6 +99,6 @@ export function getSessionStatusLabel(session: Pick<CashRegisterSession, 'status
 export function getSessionTurnLabel(session: CashRegisterSession, labels?: TurnLabelMap): string {
   const mapped = labels?.get(session.id);
   if (mapped !== undefined && String(mapped).trim()) return String(mapped);
-  const persisted = persistedTurnNumber(session);
-  return persisted !== null ? `${TURN_LABEL_PREFIX}${persisted}` : TURN_LABEL_FALLBACK;
+  if (isVoidedTurn(session)) return VOIDED_TURN_LABEL;
+  return TURN_LABEL_FALLBACK;
 }

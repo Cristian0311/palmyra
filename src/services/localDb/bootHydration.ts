@@ -49,6 +49,7 @@ import {
   type LocalDbSourceMode
 } from "./cutover";
 import { getPalmyraLocalScope } from "../localScope";
+import { isArchivedProduct } from "../../utils/catalogVisibility";
 import { readLocalStateStorage } from "../localStateStorage";
 import { getRuntimeDriver } from "./runtimeDriver";
 import {
@@ -395,7 +396,10 @@ export async function hydrateFromLocalDb(
 
     const branches = liveRows(warehouseRows).map(branchFromRow);
     const snapshot: LocalDbSnapshot = {
-      products: liveRows(productRows).map(productFromRow),
+      // `deleted_at` cubre las lápidas del hub; `status='archived'` es el borrado
+      // de la nube y llega como fila viva, así que se filtra aquí también para que
+      // un equipo no muestre en el arranque productos que otro equipo borró.
+      products: liveRows(productRows).map(productFromRow).filter(product => !isArchivedProduct(product)),
       inventory: liveRows(stockRows).map(inventoryFromRow),
       customers: liveRows(customerRows).map(customerFromRow),
       suppliers: liveRows(supplierRows).map(supplierFromRow),

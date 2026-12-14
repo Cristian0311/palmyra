@@ -1,5 +1,6 @@
 import type { ExcelExportData } from "../types";
 import { getCompletedTransactionsForSession } from '../../../modules/reports/utils/reportSessionCalculations';
+import { buildExcelTurnLabels, excelTurnCell } from '../turnLabels';
 
 interface DiscrepancyDetail {
   currencyCode: string;
@@ -12,6 +13,7 @@ interface DiscrepancyDetail {
 export function generateDiscrepanciesSheet(data: ExcelExportData): any[][] {
   const { cashSessions = [], allSessions = [], transactions = [], branches = [], baseCurrency, currencies = [] } = data;
   const baseCode = baseCurrency?.code || 'CUP';
+  const turnLabels = buildExcelTurnLabels(cashSessions, allSessions);
   const branchById = new Map(branches.map(branch => [branch.id, branch]));
   const rateByCode = new Map<string, number>(currencies.map(currency => [currency.code, Number(currency.rateToBase) || 1]));
   const rateFor = (code: string): number => (code === baseCode ? 1 : rateByCode.get(code) || 1);
@@ -114,7 +116,7 @@ export function generateDiscrepanciesSheet(data: ExcelExportData): any[][] {
     const closeDate = closeDateRaw ? new Date(closeDateRaw) : null;
     const auditStatus = session.auditStatus === 'resolved' ? 'Resuelto' : session.auditStatus === 'reviewed' ? 'Auditado' : 'Pendiente de Revisión';
     const deduction = Number(session.discrepancyDeductionApplied) || 0;
-    const turnLabel = session.turnNumber ? `#${session.turnNumber}` : session.id;
+    const turnLabel = excelTurnCell(session, turnLabels);
 
     if (details.length > 0) {
       details.forEach((detail, detailIndex) => {

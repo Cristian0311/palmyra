@@ -46,17 +46,36 @@ test('el detalle del turno no se resuelve contra el arreglo volátil del store',
 });
 
 test('la fuente del detalle es la misma lista conciliada que pinta los reportes', () => {
-  assert.match(
-    reportsSource,
-    /reconciledSessions,?\s*\} = useReportsSessions\(/,
-    'Reports debe recibir reconciledSessions de useReportsSessions',
-  );
+  const destructure = reportsSource.match(/const \{[\s\S]{0,400}?\} = useReportsSessions\(/);
+  assert.ok(destructure, 'Reports debe desestructurar useReportsSessions');
+  for (const name of ['reconciledSessions', 'reportableSessions', 'excludedSessions', 'sessionTurnMap', 'filteredSessions']) {
+    assert.match(destructure![0], new RegExp(`\\b${name},`), `Reports debe recibir ${name} de useReportsSessions`);
+  }
   assert.match(
     reportsSource,
     /const sessionById = useMemo\(\s*\(\) => new Map\(reconciledSessions\.map\(session => \[session\.id, session\]\)\),\s*\[reconciledSessions\],\s*\)/,
     'el índice del detalle debe construirse desde reconciledSessions (store + turnos recuperados de sus ventas)',
   );
   assert.match(reportsSource, /const filteredCashSessions = filteredSessions;/, 'el listado se pinta desde filteredSessions');
+});
+
+// Regla del dueño (2026-12-13): en la sección de turnos no se muestra un turno
+// anulado ni eliminado, pero su dinero sigue atribuido a su fila para que no
+// nazca un turno fantasma en cada refresco (medido en MARE: 71 turnos anulados
+// con 149 tickets = 9.038.890 CUP).
+test('los anulados salen del listado pero siguen siendo dueños de sus tickets', () => {
+  const hookSource = readFileSync(
+    fileURLToPath(new URL('../../src/modules/reports/useReportsSessions.ts', import.meta.url)),
+    'utf8',
+  );
+  assert.match(
+    hookSource,
+    /const source = statusFilter === 'cancelled' \? excludedSessions : reportableSessions;/,
+    'solo el filtro «Anulados» puede listar turnos anulados; por defecto se numeran y pintan los reportables',
+  );
+  assert.match(hookSource, /const reportableSessions = useMemo\(\s*\(\) => reconciledSessions\.filter\(isReportableTurn\)/);
+  assert.match(hookSource, /if \(session\.deletedAt && !anchored\.has\(session\.id\)\) continue;/);
+  assert.match(hookSource, /buildSessionTurnMap\(reconciledSessions\)/, 'la numeración se deriva de la lista conciliada completa');
 });
 
 test('abrir el detalle guarda el turno elegido y avisa si ya no existe', () => {

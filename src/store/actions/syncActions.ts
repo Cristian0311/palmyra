@@ -21,6 +21,7 @@ import { setCanonicalInventoryQuantity, validateTransferStock } from '../utils/i
 import { buildLocalVoidTransactionPatch } from '../utils/localVoidTransaction';
 import { buildLocalCompletedSalePatch } from '../utils/localCompletedSale';
 import { replaceRemoteRecords, keepLocalBusinessDate, keepLocalItemNames } from '../utils/replaceRemoteRecords';
+import { archivedProductIdSet, isArchivedProduct, removeArchivedProducts } from '../../utils/catalogVisibility';
 import { calculateExpectedCashBase } from '../../services/cash/expectedCash';
 import { removeFromOfflineQueueByAction, removeFromOfflineQueueByTransactionId } from '../../services/offlineQueue/outboxUtils';
 import {
@@ -146,20 +147,6 @@ function referencedBranchIds(state: AppState): Set<string> {
     if ((transfer as any)?.fromBranchId) ids.add(String((transfer as any).fromBranchId));
     if ((transfer as any)?.toBranchId) ids.add(String((transfer as any).toBranchId));
   }
-  return ids;
-}
-
-function referencedProductIds(state: AppState): Set<string> {
-  const ids = new Set<string>();
-  for (const item of state.inventory || []) if (item?.productId) ids.add(String(item.productId));
-  const pushItems = (items: any) => {
-    if (!Array.isArray(items)) return;
-    for (const item of items) if (item?.productId) ids.add(String(item.productId));
-  };
-  for (const tx of state.transactions || []) pushItems((tx as any)?.items);
-  for (const ret of state.returns || []) pushItems((ret as any)?.items);
-  for (const order of state.supplierOrders || []) pushItems((order as any)?.items);
-  for (const quote of state.quotes || []) pushItems((quote as any)?.items);
   return ids;
 }
 
@@ -379,17 +366,24 @@ export function mergeBootstrapSnapshot(d: any, state: AppState, report?: Bootstr
     return Array.from(map.values()).filter(u => !pendingUserDeleteIds.has(String(u.id)));
   })();
 
-  // Productos y categorías: los archivados/inactivos solo desaparecen de la UI
-  // si nada local los referencia; una venta o un stock viejo conserva su fila.
+  // Productos y categorías: un producto archivado en la nube (así se borra:
+  // `palmyra_archive_product` deja `status='archived'` y la fila sigue llegando)
+  // desaparece del catálogo de TODOS los equipos. Antes se rescataba cuando el
+  // equipo lo tenía local o una venta vieja lo citaba, y por eso un borrado hecho
+  // en un móvil reaparecía en el inventario de los demás. Los tickets viejos
+  // guardan su propio `productName`, así que el histórico no depende de esta fila.
   const products = (() => {
-    if (!loaded('products')) return state.products || [];
-    const localIds = new Set((state.products || []).map(p => p.id));
-    const referenced = referencedProductIds(state);
-    const remoteRows = (d.products || []).filter((p: any) =>
-      p.status !== 'archived' || localIds.has(p.id) || referenced.has(p.id)
+    const archived = archivedProductIdSet(d.products);
+    if (!loaded('products')) return removeArchivedProducts(state.products || [], archived);
+    // Un solo veto, y es este: `removeArchivedProducts` saca la fila archivada que
+    // llega de la nube y la copia local que `replaceRemoteRecords` reintroduce
+    // cuando el equipo tiene una edición pendiente de ese producto. Filtrar antes
+    // `d.products` sería redundante (y taparía la segunda vía, que es la real).
+    return removeArchivedProducts(
+      replaceRemoteRecords(d.products || [], state.products || [], pendingProductIds)
+        .filter(p => !pendingProductDeleteIds.has(p.id)),
+      archived,
     );
-    return replaceRemoteRecords(remoteRows, state.products || [], pendingProductIds)
-      .filter(p => !pendingProductDeleteIds.has(p.id));
   })();
   const categories = (() => {
     if (!loaded('categories')) return state.categories || [];
@@ -817,15 +811,20 @@ export function createSyncActions(set: StoreSet, get: StoreGet): any {
         const pendingUserIds = new Set(queue.filter(i => i.type === 'user').map(i => i.data?.id).filter(Boolean));
         const pendingUserDeleteIds = new Set(queue.filter(i => i.type === 'user_delete').map(i => i.data?.id).filter(Boolean));
         const pendingCurrencyCodes = new Set(queue.filter(i => i.type === 'currency' || i.type === 'currency_rate').map(i => i.data?.code).filter(Boolean));
-        const validProductIds = new Set((d.products || []).map((p: any) => p.id));
+        const archivedProductIds = archivedProductIdSet(d.products);
+        const remoteProducts = (d.products || []).filter((p: any) => !isArchivedProduct(p));
+        const validProductIds = new Set(remoteProducts.map((p: any) => p.id));
         const validCategoryIds = new Set((d.categories || []).map((x: any) => x.id));
         return {
           branches: replaceRemoteRecords(d.branches || [], state.branches || [], pendingBranchIds).filter(x => !pendingBranchDeleteIds.has(x.id)),
           categories: replaceRemoteRecords(d.categories || [], state.categories || [], pendingCategoryIds).filter(x => !pendingCategoryDeleteIds.has(x.id)),
-          products: replaceRemoteRecords(d.products || [], state.products || [], pendingProductIds)
-            .filter(x => !pendingProductDeleteIds.has(x.id) && (
-              validProductIds.has(x.id) || pendingProductIds.has(x.id)
-            )),
+          products: removeArchivedProducts(
+            replaceRemoteRecords(remoteProducts, state.products || [], pendingProductIds)
+              .filter(x => !pendingProductDeleteIds.has(x.id) && (
+                validProductIds.has(x.id) || pendingProductIds.has(x.id)
+              )),
+            archivedProductIds,
+          ),
           users: replaceRemoteRecords(d.users || [], state.users || [], pendingUserIds).filter((u: any) => !pendingUserDeleteIds.has(u.id)),
           currencies: Array.isArray(d.currencies) && d.currencies.length
             ? (() => {

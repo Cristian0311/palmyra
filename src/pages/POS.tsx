@@ -165,12 +165,16 @@ export default function POS() {
     ) || null;
   }, [activeCashSessions]);
   const activeTransactions = useMemo(() => transactions.filter(t => !t.deletedAt), [transactions]);
+  // Numeración de turnos del negocio: densa y cronológica, la misma regla que
+  // usan Reportes, Excel y el ticket impreso. `turn_number` del servidor no vale
+  // como etiqueta: es un contador global entre empresas.
+  const sessionTurnLabels = useMemo(() => buildSessionTurnLabelMap(activeCashSessions), [activeCashSessions]);
   // Etiqueta legible del turno para el comprobante de cierre: nunca el UUID.
   const closureTurnLabel = useMemo(
     () => lastClosedSession
-      ? buildSessionTurnLabelMap(activeCashSessions).get(lastClosedSession.id) || getSessionTurnLabel(lastClosedSession)
+      ? sessionTurnLabels.get(lastClosedSession.id) || getSessionTurnLabel(lastClosedSession, sessionTurnLabels)
       : undefined,
-    [lastClosedSession, activeCashSessions]
+    [lastClosedSession, sessionTurnLabels]
   );
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [showReceiptModal, setShowReceiptModal] = useState<Transaction | null>(null);
@@ -1819,7 +1823,7 @@ export default function POS() {
       )}
       {!currentSession && (
         <Suspense fallback={null}>
-          <POSStartupScreen {...{ activeCashSessions, allowedBranches, baseCurrency, branches, currencies, currentSession, currentUser, detectedWorker, employeePickerOpen, employeePickerRef, employeePickerSearch, handleJoinExistingSession, handleOpenSession, handlePrintClosureThermal, isBranchLocked, isOnline, isOpeningSession, isRefreshingOpenSessions, joiningSessionId, joiningSessionPassword, lastClosedSession, logout, navigate, openSessionForWorker, openSessionsForResume, openingAmount, pendingQuoteBanner: pendingQuote.quote ? <PendingQuoteBanner quote={pendingQuote.quote} customerName={pendingQuoteCustomerName} currencySymbol={baseCurrency.symbol} onCancel={cancelPendingQuote} onOpenQuotes={() => navigate('/quotes')} variant="startup" /> : null, posError, posSuccess, refreshOpenSessions, sessionBranchId, sessionPassword, sessionWorkerName, setEmployeePickerOpen, setEmployeePickerSearch, setJoiningSessionId, setJoiningSessionPassword, setOpeningAmount, setPosError, setPosSuccess, setSessionBranchId, setSessionPassword, setSessionWorkerId, setSessionWorkerName, setShowOpenSessionsModal, setShowOpenShiftModal, showOpenSessionsModal, showOpenShiftModal, users }} />
+          <POSStartupScreen {...{ activeCashSessions, allowedBranches, baseCurrency, branches, currencies, currentSession, currentUser, detectedWorker, employeePickerOpen, employeePickerRef, employeePickerSearch, handleJoinExistingSession, handleOpenSession, handlePrintClosureThermal, isBranchLocked, isOnline, isOpeningSession, isRefreshingOpenSessions, joiningSessionId, joiningSessionPassword, lastClosedSession, logout, navigate, openSessionForWorker, openSessionsForResume, openingAmount, pendingQuoteBanner: pendingQuote.quote ? <PendingQuoteBanner quote={pendingQuote.quote} customerName={pendingQuoteCustomerName} currencySymbol={baseCurrency.symbol} onCancel={cancelPendingQuote} onOpenQuotes={() => navigate('/quotes')} variant="startup" /> : null, posError, posSuccess, refreshOpenSessions, sessionBranchId, sessionTurnLabels, sessionPassword, sessionWorkerName, setEmployeePickerOpen, setEmployeePickerSearch, setJoiningSessionId, setJoiningSessionPassword, setOpeningAmount, setPosError, setPosSuccess, setSessionBranchId, setSessionPassword, setSessionWorkerId, setSessionWorkerName, setShowOpenSessionsModal, setShowOpenShiftModal, showOpenSessionsModal, showOpenShiftModal, users }} />
         </Suspense>
       )}
 

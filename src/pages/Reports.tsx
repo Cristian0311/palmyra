@@ -306,6 +306,8 @@ export default function Reports() {
     closedSessions,
     filteredSessions,
     reconciledSessions,
+    reportableSessions,
+    excludedSessions,
   } = useReportsSessions({
     cashSessions,
     transactions,
@@ -330,6 +332,20 @@ export default function Reports() {
     () => new Map(reconciledSessions.map(session => [session.id, session])),
     [reconciledSessions],
   );
+
+  // Un turno oculto sigue siendo el dueño de sus tickets. Si se quita del
+  // listado sin decir nada, la suma de las filas queda por debajo del total de
+  // ventas y el dueño lee «faltan ventas»: aquí solo se cuenta el dinero, la
+  // fila del turno anulado no se pinta.
+  const hiddenTurnSummary = useMemo(() => {
+    if (excludedSessions.length === 0) return { count: 0, sales: 0 };
+    const hiddenIds = new Set(excludedSessions.map(session => String(session.id)));
+    let sales = 0;
+    for (const transaction of transactions) {
+      if (transaction.sessionId && hiddenIds.has(String(transaction.sessionId))) sales += 1;
+    }
+    return { count: excludedSessions.length, sales };
+  }, [excludedSessions, transactions]);
 
   // Exportar debe respetar el mismo periodo que muestran las pestañas. Las
   // liquidaciones y los movimientos bancarios se exportaban completos y el
@@ -441,7 +457,7 @@ export default function Reports() {
       session: typeof cashSessions[0];      info: NonNullable<ReturnType<typeof getSessionDiscrepancyInfo>>;
     }[] = [];
 
-    cashSessions.forEach(s => {
+    reportableSessions.forEach(s => {
       const info = getSessionDiscrepancyInfo(s);
       if (info && info.hasDiscrepancy) {
         list.push({ session: s, info });
@@ -449,7 +465,7 @@ export default function Reports() {
     });
 
     return list.sort((a, b) => sortSessionsByTurn(a.session, b.session));
-  }, [cashSessions, transactions, baseCurrency, currencies, salarySettlements, products, sortSessionsByTurn]);
+  }, [reportableSessions, transactions, baseCurrency, currencies, salarySettlements, products, sortSessionsByTurn]);
 
   const filteredDiscrepancySessions = useMemo(() => {
     return allDiscrepancySessions.filter(({ session, info }) => {
@@ -485,8 +501,8 @@ export default function Reports() {
   }, [allDiscrepancySessions, selectedBranchFilter, selectedWorkerFilter, selectedFilterDate, sessionFilter, discrepancyTypeFilter]);
 
   const allDetailedMovements = useMemo(
-    () => buildDetailedMovements(cashSessions, sessionTurnMap, branches, users, sortSessionsByTurn),
-    [cashSessions, sessionTurnMap, branches, users, sortSessionsByTurn],
+    () => buildDetailedMovements(reportableSessions, sessionTurnMap, branches, users, sortSessionsByTurn),
+    [reportableSessions, sessionTurnMap, branches, users, sortSessionsByTurn],
   );
 
   const filteredDetailedMovements = useMemo(() => {
@@ -966,6 +982,15 @@ export default function Reports() {
               { label: 'Con diferencia', value: String(filteredCashSessions.filter(s => getSessionDiscrepancyInfo(s)?.hasDiscrepancy).length), hint: 'Requieren auditoría', icon: AlertTriangle, tone: 'amber' },
             ]}
           />
+
+          {hiddenTurnSummary.count > 0 && (
+            <p className="px-1 text-[11px] font-bold leading-snug text-muted">
+              {hiddenTurnSummary.count} {hiddenTurnSummary.count === 1 ? 'turno anulado o eliminado queda' : 'turnos anulados o eliminados quedan'} fuera de esta lista
+              {hiddenTurnSummary.sales > 0
+                ? `; sus ${hiddenTurnSummary.sales} ${hiddenTurnSummary.sales === 1 ? 'venta sigue' : 'ventas siguen'} contabilizadas en el total de ventas.`
+                : '.'}
+            </p>
+          )}
 
           <div className="overflow-hidden rounded-2xl border border-base bg-secondary">
             <ul className="divide-y divide-base">

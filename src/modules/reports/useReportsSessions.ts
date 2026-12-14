@@ -1,10 +1,15 @@
-import { useCallback, useMemo } from 'react';
+import { useMemo } from 'react';
 import type { CashRegisterSession, Transaction, User } from '../../types';
 import { getLocalDateYMD, normalizeBusinessDateYMD } from '../../utils/dateUtils';
 import { findSessionEmployeeUser } from '../../services/employeeCompensation';
-import { buildSessionTurnLabelMap, persistedTurnNumber } from './utils/sessionTurnLabels';
+import {
+  buildSessionTurnLabelMap,
+  compareSessionsChronologically,
+  isReportableTurn,
+} from './utils/sessionTurnLabels';
 
 export { getSessionTurnLabel } from './utils/sessionTurnLabels';
+export { isReportableTurn, isVoidedTurn } from './utils/sessionTurnLabels';
 
 /**
  * Supabase stores a voided turn as `voided` while the POS type and UI speak
@@ -21,8 +26,8 @@ export function normalizeSessionStatus(status: string | null | undefined): CashR
 export function buildSessionTurnMap(
   sessions: CashRegisterSession[],
 ): Map<string, string> {
-  // Una sesión offline o recuperada aún no tiene turnNumber: se numera por
-  // posición cronológica en lugar de mostrar su UUID en reportes e impresiones.
+  // Numeración densa por orden de apertura. El número del servidor no se usa ni
+  // para etiquetar ni para derivar uno offline: es global entre empresas.
   return buildSessionTurnLabelMap(sessions);
 }
 
@@ -54,6 +59,8 @@ export function useReportsSessions(params: {
     // del primer ticket que pasaba: el mismo turno X mostraba productos
     // distintos en cada refresco (medido en MARE: 71 turnos anulados con 149
     // tickets = 9.038.890 CUP reensamblados como fantasma en cada arranque).
+    // Esta lista se conserva COMPLETA para la atribución; lo que se oculta es la
+    // fila en pantalla, no el dueño del dinero.
     const anchored = new Set<string>();
     for (const transaction of transactions) {
       if (!transaction.deletedAt && transaction.sessionId) anchored.add(transaction.sessionId);
@@ -101,40 +108,31 @@ export function useReportsSessions(params: {
     return Array.from(byId.values());
   }, [cashSessions, transactions]);
 
+  const reportableSessions = useMemo(
+    () => reconciledSessions.filter(isReportableTurn),
+    [reconciledSessions],
+  );
+
+  /** Turnos anulados, eliminados o reconstruidos: sostienen dinero pero no se numeran ni se listan. */
+  const excludedSessions = useMemo(
+    () => reconciledSessions.filter(session => !isReportableTurn(session)),
+    [reconciledSessions],
+  );
+
   const sessionTurnMap = useMemo(
     () => buildSessionTurnMap(reconciledSessions),
     [reconciledSessions],
   );
 
-  const getSessionTurnNumber = useCallback(
-    (session: CashRegisterSession) => {
-      const persisted = persistedTurnNumber(session);
-      if (persisted !== null) return persisted;
-      return Number.MAX_SAFE_INTEGER;
-    },
-    []
-  );
-
-  const sortSessionsByTurn = useCallback(
-    (a: CashRegisterSession, b: CashRegisterSession) => {
-      const turnA = getSessionTurnNumber(a);
-      const turnB = getSessionTurnNumber(b);
-      if (turnA !== turnB) return turnA - turnB;
-
-      const openedA = new Date(a.openedAt || a.closedAt || '').getTime();
-      const openedB = new Date(b.openedAt || b.closedAt || '').getTime();
-      if (openedA !== openedB) return openedA - openedB;
-      return a.id.localeCompare(b.id);
-    },
-    [getSessionTurnNumber]
-  );
+  // El mismo orden que genera la etiqueta: el turno 1 es el primero abierto.
+  const sortSessionsByTurn = compareSessionsChronologically;
 
   const closedSessions = useMemo(
     () =>
-      [...reconciledSessions]
-        .filter(session => session.status === 'closed' && !session.deletedAt)
+      reportableSessions
+        .filter(session => session.status === 'closed')
         .sort(sortSessionsByTurn),
-    [reconciledSessions, sortSessionsByTurn]
+    [reportableSessions, sortSessionsByTurn]
   );
 
   const filteredSessions = useMemo(() => {
@@ -143,12 +141,15 @@ export function useReportsSessions(params: {
     yesterdayDate.setDate(yesterdayDate.getDate() - 1);
     const yesterdayYMD = getLocalDateYMD(yesterdayDate.toISOString());
 
-    return [...reconciledSessions]
+    // «Anulados» es el único filtro que los muestra; por defecto la sección de
+    // turnos no puede contener un turno anulado ni eliminado.
+    const source = statusFilter === 'cancelled' ? excludedSessions : reportableSessions;
+
+    return [...source]
       .filter(session => {
-        // `reconciledSessions` ya descartó los borrados sin tickets: lo que
-        // queda aquí sostiene dinero real y tiene que verse (anulado) o el
-        // reporte dejaría de cuadrar con la caja.
-        if (statusFilter !== 'all' && session.status !== statusFilter) return false;
+        if (statusFilter === 'open' || statusFilter === 'closed') {
+          if (session.status !== statusFilter) return false;
+        }
         if (selectedBranchFilter !== 'all' && session.branchId !== selectedBranchFilter) return false;
 
         if (selectedWorkerFilter !== 'all') {
@@ -176,7 +177,8 @@ export function useReportsSessions(params: {
       })
       .sort(sortSessionsByTurn);
   }, [
-    reconciledSessions,
+    reportableSessions,
+    excludedSessions,
     statusFilter,
     selectedBranchFilter,
     selectedWorkerFilter,
@@ -193,8 +195,9 @@ export function useReportsSessions(params: {
 
   return {
     reconciledSessions,
+    reportableSessions,
+    excludedSessions,
     sessionTurnMap,
-    getSessionTurnNumber,
     sortSessionsByTurn,
     closedSessions,
     filteredSessions,
