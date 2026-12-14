@@ -1,9 +1,9 @@
 {
   "kty": "EC",
   "crv": "P-256",
-  "x": "FGn_uP649oYTljOnoGWDKxXtdb_vuDKjNd55FlIjlQE",
-  "y": "bilDRYR0a3aYLymu4X5EaO61ETiBQxGTVFRIgSqFw8g",
-  "kid": "palmyra-stable-2026-11",
+  "x": "RjCKLh3q0kE-JEtvnzUA7icm3MW2-7tFxl8g2Y28jAs",
+  "y": "AIssrLftzSRQg14GYTlk85MM7imOkLJPTWBrkUnvoL0",
+  "kid": "palmyra-stable-2026-12",
   "alg": "ES256",
   "use": "sig"
 }

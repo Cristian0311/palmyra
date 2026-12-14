@@ -1,5 +1,23 @@
 # CHANGELOG — PALMYRA POS
 
+## 1.3.34 — Rotación de la clave de firma del manifiesto (2026-12-13)
+
+- La clave `palmyra-stable-2026-11` se perdió con la carpeta de custodia del
+  espacio de trabajo donde se generó, y con ella la capacidad de firmar: los
+  clientes instalados no aceptan un manifiesto que no cuadre con su pública
+  fijada. Se rotó a `palmyra-stable-2026-12`.
+- El bundle ahora fija un **anillo** de dos públicas (activa +
+  `palmyra-stable-2026-12-standby`) y la verificación acepta la firma de
+  cualquiera (`src/services/updates/keyring.ts`). Perder la activa deja de ser un
+  corte del OTA: se firma con la reserva y los equipos instalados la validan.
+- La pública legada quedó fuera del anillo: su privada no está bajo custodia, así
+  que no debe autenticar manifiestos nuevos.
+- Nuevo `scripts/gen-update-signing-key.mjs` (`npm run manifest:keygen`): genera el
+  par fuera del repo, no imprime material privado y no sobrescribe sin `--force`;
+  `--pub-only` deriva la pública para cotejar una copia existente.
+- Consecuencia para los clientes: la 1.3.34 se instala **una vez** a mano
+  (Setup.exe o APK desde la página del release). Desde ahí el OTA vuelve a funcionar.
+
 ## 1.3.5 — Base local, escritorio, nube y Android autónomo (sin publicar)
 
 ### Almacén local

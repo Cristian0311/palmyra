@@ -55,15 +55,35 @@ comparten una sola comprobación y un solo descarte persistente.
   (`DEFAULT_UPDATE_INTERVAL_MS`, persistida en `palmyra-update-check-v1`) y
   manual desde el Centro de actualizaciones; además se reintenta al volver a
   primer plano o a tener red, sin temporizadores propios.
-- **Custodia de la clave**: la privada (PEM PKCS8 o JWK EC P-256) vive solo en
-  `C:\Users\R3ZERO\Documents\Qoder\2026-11-17\aeac25cf\.secrets`
-  (`update-signing-key.pem`, `update-signing-key.jwk.json`), nunca en el
-  repositorio ni en el bundle. La pública está versionada en
-  `src/services/updates/update-public-key.json` (`kid` `palmyra-stable-2026-11`,
-  huella SHA-256 SPKI `D4:3C:AE:7B:5F:4D:C5:88:AC:DE:29:27:50:78:17:E0:94:1D:B9:47:C4:A2:48:F9:ED:85:CA:6D:EB:9A:58:E9`).
-  Rotar la clave exige publicar un build con la nueva JWK incrustada y volver a
-  firmar el manifiesto: los equipos rechazan cualquier manifiesto cuya firma no
-  corresponda a la clave incrustada.
+- **Custodia de la clave**: la privada firma desde fuera del repositorio y nunca
+  entra en el bundle. Desde la 1.3.34 hay **dos** pares ES256:
+  `palmyra-stable-2026-12` (activa, firma cada release; PEM en
+  `C:\Users\R3ZERO\Desktop\.secrets\palmyra-stable-2026-12.pem`) y
+  `palmyra-stable-2026-12-standby` (reserva, guardada sin usar en
+  `C:\Users\R3ZERO\Desktop\palmyra-rel\keycustody` con copia en `E:\palmyra-keycustody`,
+  otro disco físico). Ambas públicas van fijadas en el cliente
+  (`src/services/updates/update-public-key.json` y
+  `update-public-key-standby.json`) y el verificador acepta la firma de
+  cualquiera de ellas (`src/services/updates/keyring.ts`). Huellas SHA-256 del
+  SPKI en DER: activa `658e89236c3bf69ff01e7de2fe5f1e8b06d4a22439bd1017b2952c485aa2ea25`,
+  reserva `a5ffb6aadf2e040b18224a1003aa22bcd90c69b22319aef5751aeacc4ff91132`.
+- **Por qué un anillo y no una clave**: hasta la 1.3.33 el bundle fijaba una única
+  pública (`palmyra-stable-2026-11`). Su privada estaba solo en una carpeta
+  `.secrets` dentro del espacio de trabajo de Qoder, que se borró, y con ella se
+  fue la capacidad de firmar: ningún cliente instalado pudo verificar un
+  manifiesto nuevo. La reserva fijada por adelantado evita repetir eso — si la
+  activa se pierde o se compromete, se firma con la reserva y los equipos ya
+  instalados la aceptan sin reinstall. La pública legada quedó **fuera** del
+  anillo a propósito: su privada no está bajo custodia, así que no debe poder
+  autenticar nada. Consecuencia registrada: los clientes anteriores a la 1.3.34
+  se actualizan **una vez** a mano (Setup o APK de la página del release) y a
+  partir de ahí vuelven a recibir OTA.
+- **Rotar**: `node scripts/gen-update-signing-key.mjs --key-id <kid>` genera el par
+  (no imprime material privado, no sobrescribe sin `--force`). El orden seguro es:
+  generar la nueva, fijar su pública como `update-public-key-standby.json`,
+  publicar un release con ese bundle, y solo entonces cambiar `update-public-key.json`
+  a la nueva y firmar con su privada. `--pub-only <pem>` deriva la pública de una
+  PEM existente para comprobar que la copia y la fijada son la misma clave.
 - **Secretos de GitHub requeridos por `.github/workflows/release.yml`**:
   `UPDATE_SIGNING_KEY` (PEM PKCS8 EC P-256, firma del manifiesto),
   `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y

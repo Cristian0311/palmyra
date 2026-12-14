@@ -1,26 +1,26 @@
 {
   "v": 1,
-  "version": "1.3.33",
+  "version": "1.3.34",
   "channel": "stable",
-  "releasedAt": "2026-12-07T04:03:26.396Z",
-  "notes": "# PALMYRA 1.3.33\n\nAcceso estable con sesión iniciada y validación de nube más tolerante.\n\n## Sesión y acceso\n- Corrige el aviso falso «Debes iniciar sesión para acceder a la empresa» en\n  equipos donde la sesión ya estaba iniciada: las verificaciones simultáneas\n  del arranque, la caja y los reportes ahora se unifican en una sola.\n- Si el token de acceso caducó tras una suspensión del móvil, la app renueva la\n  sesión guardada y reintenta la validación antes de mostrar cualquier error.\n- Si la nube responde lenta, saturada (429) o con error de servidor (5xx), se\n  mantiene el espacio local ya verificado y la operación continúa; un cierre de\n  sesión real sigue bloqueando el acceso como siempre.\n- El pull de sincronización ya no detiene la sesión por un fallo puntual de\n  verificación; las escrituras que fallan se reintentan al recuperar la red.\n\n## Estabilidad\n- Sin cambios de API: las instalaciones existentes se actualizan en el\n  siguiente ciclo de actualización.",
+  "releasedAt": "2026-12-14T04:03:19.233Z",
+  "notes": "### Correcciones en Reportes → turnos\n\n- **Los turnos vuelven a numerarse 1, 2, 3…** dentro de tu negocio. Antes la\n  pantalla mostraba el número que asigna el servidor (`turn_number`), que es un\n  contador **global de la plataforma** (compartido por todas las empresas) y solo\n  se recompone cuando alguien borra un turno: por eso MARE leía «Turno-450»\n  teniendo 9 turnos reales. Ahora el número visible es el orden de apertura,\n  denso y estable.\n- **Ya no aparecen turnos anulados ni eliminados** en el historial de cajas, en\n  «por turnos» de ventas, en descuadres ni en movimientos. El filtro\n  **Anulados** los muestra cuando los necesites.\n- El dinero de esos turnos ocultos **no se pierde ni se reasigna**: siguen siendo\n  los dueños de sus tickets (no se vuelve a inventar un turno fantasma en cada\n  refresco) y una línea bajo los contadores indica cuántos turnos quedaron fuera\n  y cuántas ventas sostienen.\n- Mismo número en **pantalla, Excel (turnos, movimientos, descuadres, nómina,\n  ventas) y ticket impreso**; en Excel la columna «Turno» ahora es un entero\n  ordenable y nunca un UUID.\n- El selector «Turnos abiertos» del POS muestra el mismo número (T1, T2…) en vez\n  del contador global.\n\n### Correcciones en Inventario → productos borrados\n\n- **Un producto borrado ya no reaparece en los demás teléfonos.** Al borrar, el\n  servidor no elimina la fila: la marca como `archived` para que el borrado sea\n  idempotente entre equipos. Ese marcado llegaba en cada sincronización y el\n  proceso de mezcla lo rescataba si el dispositivo ya lo tenía o si una venta\n  vieja lo citaba — por eso el inventario del otro móvil volvía a llenarse.\n- El veto se aplica en las tres capas que mezclan nube y dispositivo (arranque,\n  sincronización completa e hidratación local), así que **Inventario, POS,\n  traspasos, etiquetas y reabastecimiento** coinciden con el equipo que borró.\n- **El stock del producto borrado desaparece con él**, igual que cuando lo borras\n  en el propio dispositivo.\n- Importar un respaldo **no reabre un borrado**: la app no tiene forma de\n  «des-archivar», así que admitir esa fila la convertiría en un fantasma que el\n  siguiente pull vuelve a quitar.\n- Las ventas históricas conservan su nombre de artículo: los tickets guardan su\n  propio `productName` y no dependen de la fila de catálogo.\n\n### Cómo actualizar\n\n- **Windows:** el aviso sale solo (Ajustes → Centro de actualizaciones) porque\n  `latest.yml` anuncia la 1.3.34. Si no, instala `PALMYRA-POS-Setup.exe` encima.\n- **Android:** instala `PALMYRA-Android.apk` encima (1.3.34 · versionCode 10334).\n- **Aviso importante sobre la actualización automática:** la clave con la que\n  estaban firmados los manifiestos hasta la 1.3.33 se perdió (la carpeta de\n  custodia del equipo donde se generó dejó de existir), así que la firma se rotó a\n  una clave nueva y cada cliente pasa a fijar **dos** claves públicas: la activa y\n  una de reserva. Los programas instalados **antes** de la 1.3.34 no conocen ninguna\n  de las dos, por eso no pueden verificar este manifiesto y **no se autoactualizan**:\n  hay que instalar el Setup o el APK de esta versión **una sola vez** a mano. A\n  partir de la 1.3.34 el aviso automático vuelve a funcionar, y si la clave activa\n  se perdiera otra vez, la reserva permite firmar sin dejar a nadie sin actualización.\n- **Web:** al recargar, el service worker toma el bundle 1.3.34. El servidor\n  necesita el despliegue manual en Render (`palmyracrm`) para servir los\n  archivos nuevos.\n- `SHA256SUMS` trae los hashes de los tres artefactos publicados.",
   "rollout": 100,
   "artifacts": [
     {
       "platform": "windows",
       "name": "PALMYRA-POS-Setup.exe",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.33/PALMYRA-POS-Setup.exe",
-      "sha256": "e5e4812e792fa0c084b6d30a535199c6d29f008fad3f1489a276a91fdd32c95e",
-      "bytes": 114610026
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.34/PALMYRA-POS-Setup.exe",
+      "sha256": "c2493c0316b0140a2d11f7f74b106aacc2cc5da4f38a80dda8773c2a19c61813",
+      "bytes": 114611345
     },
     {
       "platform": "android",
       "name": "PALMYRA-Android.apk",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.33/PALMYRA-Android.apk",
-      "sha256": "d484852a7fa29137a7aa0489208a69795aaa712419fdc05c880c07a2a384867d",
-      "bytes": 2077709
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.34/PALMYRA-Android.apk",
+      "sha256": "4e073ec5df7d25d522da4d18a1dd8a7314b08efc29a86913619d8a64c1effc4d",
+      "bytes": 2733218
     }
   ],
-  "keyId": "palmyra-stable-2026-11",
-  "signature": "HLpKmNKNycXZjFU_hrt63myR7kAdf_gtSEgkERbDGULzr56nCVPR0KgFpIZr6dL8jphwnMZM39POFQcMkcyH7w"
+  "keyId": "palmyra-stable-2026-12",
+  "signature": "gSbHZYCSFtMdbMVihTIpNu-VDX2CxRivA0vqXzWhJyZwYhMFEp3nbBExmO22znicjQIdh7vQCArN5erh8BDd2Q"
 }

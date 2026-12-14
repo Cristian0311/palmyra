@@ -11,8 +11,9 @@ import { evaluateUpdate, verifyUpdateManifest } from "./verify";
  * toda respuesta se devuelve como UpdateCheckResult con `status` y un `code`
  * estable; `error` solo añade el texto accionable en español.
  *
- * Sin `publicJwk` nunca se declara `available`: la firma no se comprobó, así
- * que la versión se informa como `unverified` para que la UI pida confirmación
+ * Sin clave pública (`publicJwk` o `publicJwks`) nunca se declara `available`: la
+ * firma no se comprobó, así que la versión se informa como `unverified` para que
+ * la UI pida confirmación
  * explícita (o se niegue a instalar) en lugar de confiar en un JSON anónimo.
  *
  * La descarga del artefacto (`downloadArtifact`) queda fuera de este módulo.
@@ -126,6 +127,11 @@ export interface UpdateClientOptions {
   manifestMirrors?: string[];
   /** Clave pública ES256 (JWK EC P-256) con la que se verifica la firma. */
   publicJwk?: JsonWebKey;
+  /**
+   * Anillo de públicas aceptadas (activa + reservas fijadas en el build). Tiene
+   * prioridad sobre `publicJwk`; la firma vale si cualquiera de ellas la cuadra.
+   */
+  publicJwks?: JsonWebKey[];
   /** Versión instalada del producto (x.y.z o x.y.z-beta.N). */
   currentVersion: string;
   /** Versión del shell nativo; si falta se asume `currentVersion`. */
@@ -439,6 +445,11 @@ export function createUpdateClient(options: UpdateClientOptions): UpdateClient {
   const now = options.now ?? (() => Date.now());
   const doFetch = options.fetchImpl ?? fetch;
   const publicJwk = options.publicJwk;
+  // Anillo efectivo: si el llamador pasa varias públicas se usan todas; si no,
+  // la única. Sin ninguna clave el resultado se informa `unverified`.
+  const keyRing: JsonWebKey[] = Array.isArray(options.publicJwks) && options.publicJwks.length > 0
+    ? options.publicJwks
+    : (publicJwk ? [publicJwk] : []);
 
   async function runCheck(force: boolean): Promise<UpdateCheckResult> {
     const checkedAt = now();
@@ -500,9 +511,10 @@ export function createUpdateClient(options: UpdateClientOptions): UpdateClient {
       });
     }
 
-    if (publicJwk) {
+    if (keyRing.length > 0) {
       const verification = await verifyUpdateManifest(manifest, {
-        publicJwk,
+        publicJwk: keyRing[0],
+        publicJwks: keyRing,
         requireSignature: true
       });
       if (!verification.ok) {
@@ -529,10 +541,10 @@ export function createUpdateClient(options: UpdateClientOptions): UpdateClient {
 
     if (evaluation.allowed) {
       return persistResult(options.storage, {
-        status: publicJwk ? "available" : "unverified",
-        code: publicJwk ? "available" : "unverified",
+        status: keyRing.length > 0 ? "available" : "unverified",
+        code: keyRing.length > 0 ? "available" : "unverified",
         version: manifest.version,
-        reason: publicJwk ? evaluation.reason : "signature-not-checked",
+        reason: keyRing.length > 0 ? evaluation.reason : "signature-not-checked",
         checkedAt
       });
     }

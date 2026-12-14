@@ -169,13 +169,31 @@ function decodeEs256Signature(value: string): Uint8Array | null {
 
 export interface VerifyUpdateManifestOptions {
   publicJwk: JsonWebKey;
+  /**
+   * Anillo de claves aceptadas. Cuando viene, manda sobre `publicJwk` y la
+   * firma se comprueba contra cada clave hasta que alguna cuadre: así se puede
+   * publicar una clave de reserva dentro del bundle y rotar sin dejar a nadie
+   * sin canal de actualización. Las entradas inválidas se descartan en silencio.
+   */
+  publicJwks?: JsonWebKey[];
   requireSignature?: boolean;
   /** Algoritmo exigido; por defecto y único permitido: ES256. */
   algorithm?: string;
 }
 
 /**
- * Verifica la firma contra la clave pública conocida. Nunca lanza: un
+ * Claves a probar: el anillo si trae entradas, si no la clave única. Cada
+ * entrada se valida al verificar, así que un anillo con basura no invalida el
+ * resto: si ninguna es utilizable el motivo reportado es `invalid-key`.
+ */
+function candidateKeys(options: VerifyUpdateManifestOptions): JsonWebKey[] {
+  if (Array.isArray(options.publicJwks) && options.publicJwks.length > 0) return options.publicJwks;
+  return [options.publicJwk];
+}
+
+/**
+ * Verifica la firma contra la clave pública conocida, o contra cualquiera del
+ * anillo si `publicJwks` trae claves utilizables. Nunca lanza: un
  * manifiesto corrupto es invalid-manifest, una clave mal formada es
  * invalid-key, un algoritmo distinto de ES256 es unsupported-algorithm y una
  * firma ilegible es invalid-signature. Sin firma solo se acepta si
@@ -198,35 +216,50 @@ export async function verifyUpdateManifest(
       : { ok: true };
   }
 
-  const keyCheck = checkUpdatePublicJwk(options && options.publicJwk, options && options.algorithm);
-  if ("reason" in keyCheck) {
-    // `in` en lugar de estrechar por ok: el proyecto compila sin strictNullChecks.
-    return { ok: false, reason: keyCheck.reason };
+  const keys = candidateKeys(options);
+  let firstKeyFailure: UpdateKeyFailure = "invalid-key";
+  const usable: JsonWebKey[] = [];
+
+  for (const candidate of keys) {
+    const keyCheck = checkUpdatePublicJwk(candidate, options.algorithm);
+    if ("reason" in keyCheck) {
+      // Con una sola clave el motivo se propaga tal cual; con anillo se reporta
+      // el primero para que el código de error siga siendo estable.
+      if (usable.length === 0) firstKeyFailure = keyCheck.reason;
+      continue;
+    }
+    usable.push(candidate);
   }
+  if (usable.length === 0) return { ok: false, reason: firstKeyFailure };
 
   const signature = decodeEs256Signature(parsed.signature);
   if (!signature) return { ok: false, reason: "invalid-signature" };
 
-  try {
-    const jwk = options.publicJwk as JsonWebKey & { x: string; y: string };
-    // JWK saneada: solo lo necesario para verificar, sin `alg`, `use` ni `key_ops`.
-    const key = await crypto.subtle.importKey(
-      "jwk",
-      { kty: "EC", crv: UPDATE_KEY_CURVE, x: jwk.x, y: jwk.y },
-      { name: "ECDSA", namedCurve: UPDATE_KEY_CURVE },
-      false,
-      ["verify"]
-    );
-    const valid = await crypto.subtle.verify(
-      { name: "ECDSA", hash: "SHA-256" },
-      key,
-      signature,
-      utf8(manifestSigningInput(parsed))
-    );
-    return valid ? { ok: true } : { ok: false, reason: "invalid-signature" };
-  } catch {
-    return { ok: false, reason: "invalid-signature" };
+  for (const candidate of usable) {
+    try {
+      const jwk = candidate as JsonWebKey & { x: string; y: string };
+      // JWK saneada: solo lo necesario para verificar, sin `alg`, `use` ni `key_ops`.
+      const key = await crypto.subtle.importKey(
+        "jwk",
+        { kty: "EC", crv: UPDATE_KEY_CURVE, x: jwk.x, y: jwk.y },
+        { name: "ECDSA", namedCurve: UPDATE_KEY_CURVE },
+        false,
+        ["verify"]
+      );
+      const valid = await crypto.subtle.verify(
+        { name: "ECDSA", hash: "SHA-256" },
+        key,
+        signature,
+        utf8(manifestSigningInput(parsed))
+      );
+      if (valid) return { ok: true };
+    } catch {
+      // Una clave que WebCrypto no puede importar no invalida el resto del anillo.
+      continue;
+    }
   }
+
+  return { ok: false, reason: "invalid-signature" };
 }
 
 export type UpdateEvaluationReason =

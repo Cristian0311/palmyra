@@ -21,6 +21,7 @@
     "test:pwa:offline": "node scripts/pwa-offline-smoke.mjs",
     "check:android": "node scripts/check-android-package.mjs",
     "manifest:update": "node scripts/build-update-manifest.mjs",
+    "manifest:keygen": "node scripts/gen-update-signing-key.mjs",
     "perf:android": "tsx scripts/android-perf.ts",
     "desktop:dev": "npm run build:desktop && electron .",
     "desktop:pack": "npm run build:desktop && electron-builder --dir",

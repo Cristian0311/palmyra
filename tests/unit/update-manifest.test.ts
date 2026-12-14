@@ -28,6 +28,7 @@ import {
   UPDATE_SIGNATURE_ALG,
   verifyUpdateManifest
 } from "../../src/services/updates/verify";
+import { bakedUpdatePublicKeyRing } from "../../src/services/updates/keyring";
 import { toBase64Url } from "../../src/services/license/contract";
 
 /** Par real ES256 (ECDSA P-256) generado por WebCrypto, como en producción. */
@@ -765,27 +766,52 @@ test("el manifiesto REAL publicado v1.3.8 parsea con el contrato v1 sin pérdida
   );
 });
 
-test("la firma del manifiesto REAL publicado verifica con la clave pública incrustada", async () => {
+/**
+ * Pública LEGADA (`kid: palmyra-stable-2026-11`): firmó cada manifiesto hasta la
+ * 1.3.33. Vive aquí solo como fixture: el manifiesto real publicado prueba el
+ * contrato de canonicalización byte a byte, y eso exige la clave que lo firmó.
+ * Ya NO está en el anillo del build, así que no vuelve a autenticar nada.
+ */
+const LEGACY_UPDATE_PUBLIC_KEY = {
+  kty: "EC",
+  crv: "P-256",
+  x: "FGn_uP649oYTljOnoGWDKxXtdb_vuDKjNd55FlIjlQE",
+  y: "bilDRYR0a3aYLymu4X5EaO61ETiBQxGTVFRIgSqFw8g",
+  kid: "palmyra-stable-2026-11"
+} as JsonWebKey;
+
+test("el manifiesto REAL publicado verifica con la clave que lo firmó", async () => {
   const real = JSON.parse(REAL_V138_MANIFEST_TEXT);
 
   assert.deepEqual(checkUpdatePublicJwk(updatePublicKey), { ok: true });
   assert.deepEqual(
-    await verifyUpdateManifest(real, { publicJwk: updatePublicKey, requireSignature: true }),
+    await verifyUpdateManifest(real, { publicJwk: LEGACY_UPDATE_PUBLIC_KEY, requireSignature: true }),
     { ok: true }
+  );
+
+  // Rotación consumada: la clave perdida quedó fuera del anillo, de modo que un
+  // manifiesto firmado con ella ya no se acepta en los builds nuevos.
+  assert.deepEqual(
+    await verifyUpdateManifest(real, {
+      publicJwk: updatePublicKey,
+      publicJwks: bakedUpdatePublicKeyRing(),
+      requireSignature: true
+    }),
+    { ok: false, reason: "invalid-signature" }
   );
 
   // Cualquier alteración del JSON publicado debe romper la firma.
   assert.deepEqual(
     await verifyUpdateManifest(
       { ...real, rollout: 50 },
-      { publicJwk: updatePublicKey, requireSignature: true }
+      { publicJwk: LEGACY_UPDATE_PUBLIC_KEY, requireSignature: true }
     ),
     { ok: false, reason: "invalid-signature" }
   );
   assert.deepEqual(
     await verifyUpdateManifest(
       { ...real, artifacts: [{ ...real.artifacts[0], url: "https://example.com/evil.exe" }, real.artifacts[1]] },
-      { publicJwk: updatePublicKey, requireSignature: true }
+      { publicJwk: LEGACY_UPDATE_PUBLIC_KEY, requireSignature: true }
     ),
     { ok: false, reason: "invalid-signature" }
   );

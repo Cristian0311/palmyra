@@ -51,6 +51,7 @@ import {
   type UpdateManifestV1
 } from "../services/updates/manifest";
 import { evaluateUpdate, verifyUpdateManifest } from "../services/updates/verify";
+import { updatePublicKeyRing } from "../services/updates/keyring";
 import type { DesktopHubStatus } from "../lib/desktopRuntime";
 
 const DEFAULT_HUB_PORT = 48900;
@@ -657,6 +658,9 @@ export async function verifyUpdateManifestForBoot(
 
     const verification = await verifyUpdateManifest(manifest, {
       publicJwk: input.publicJwk,
+      // Anillo con las públicas del build: si la activa se pierde, un manifiesto
+      // firmado con la de reserva sigue siendo instalable en estos equipos.
+      publicJwks: updatePublicKeyRing(input.publicJwk),
       requireSignature: true
     });
     if (!verification.ok) return { ok: false, reason: "firma-invalida", version: manifest.version };

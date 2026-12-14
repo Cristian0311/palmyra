@@ -37,6 +37,7 @@ import {
 } from "./client";
 import type { UpdateArtifact, UpdateManifestV1, UpdatePlatform } from "./manifest";
 import { parseUpdateManifest } from "./manifest";
+import { updatePublicKeyRing } from "./keyring";
 import { checkUpdatePublicJwk } from "./verify";
 import bakedPublicKeyJson from "./update-public-key.json";
 
@@ -945,6 +946,10 @@ function resolveClient(
     manifestUrl: manifestUrls[0],
     manifestMirrors: manifestUrls.slice(1),
     publicJwk,
+    // La clave del entorno manda sobre las incrustadas, pero las incrustadas
+    // siguen en el anillo: una rotación por entorno no rompe los manifiestos que
+    // firmó la clave con la que este build ya se actualizó.
+    publicJwks: updatePublicKeyRing(publicJwk),
     currentVersion: PRODUCT_VERSION,
     shellVersion,
     deviceId: getUpdateDeviceId(),

@@ -256,7 +256,7 @@ test("getUpdatePublicJwk solo acepta una JWK pública EC P-256", () => {
   assert.ok(baked);
   assert.equal(baked?.kty, "EC");
   assert.equal(baked?.crv, "P-256");
-  assert.equal(baked?.kid, "palmyra-stable-2026-11");
+  assert.equal(baked?.kid, "palmyra-stable-2026-12");
   assert.equal((baked as { d?: unknown }).d, undefined);
 });
 

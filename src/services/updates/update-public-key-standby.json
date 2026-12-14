@@ -1,0 +1,9 @@
+{
+  "kty": "EC",
+  "crv": "P-256",
+  "x": "NIcBeikBoOKzr95PQRxuNYYALDgR33ZJad3iEXzHYFQ",
+  "y": "Yr_oKSkbjQzYa6baz3oWCiSNkGZVlKpqbpOwbTeVOyg",
+  "kid": "palmyra-stable-2026-12-standby",
+  "alg": "ES256",
+  "use": "sig"
+}
