@@ -610,7 +610,7 @@ transfers: [],
   },
   partialize: (state) => {
     const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - 7);
+    cutoff.setDate(cutoff.getDate() - 365);
     const cutoffIso = cutoff.toISOString();
     const recentTransactions = (state.transactions || []).filter(
       (tx) => !tx.date || tx.date >= cutoffIso

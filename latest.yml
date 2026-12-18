@@ -1,8 +1,8 @@
-version: 1.3.38
+version: 1.3.39
 files:
   - url: PALMYRA-POS-Setup.exe
-    sha512: pfRagf4PjmNAKdoDAlyFNjwycl4Fc54M6XbKX6v2k7sVohvaAnrCETGd5z7aWqnhYZnWI9onanXY1HHE4Cd/fg==
-    size: 114534874
+    sha512: prwfGBl2zKjCkuTFQi3Jf+Xt/3ThR3K18Comgnk3pgp6QmkmaV0PbAFvm+FSSF9TleinJ6BfROnMtEbgsWn/wg==
+    size: 114534618
 path: PALMYRA-POS-Setup.exe
-sha512: pfRagf4PjmNAKdoDAlyFNjwycl4Fc54M6XbKX6v2k7sVohvaAnrCETGd5z7aWqnhYZnWI9onanXY1HHE4Cd/fg==
-releaseDate: '2026-12-18T06:46:47.000Z'
+sha512: prwfGBl2zKjCkuTFQi3Jf+Xt/3ThR3K18Comgnk3pgp6QmkmaV0PbAFvm+FSSF9TleinJ6BfROnMtEbgsWn/wg==
+releaseDate: '2026-12-18T07:04:42.000Z'

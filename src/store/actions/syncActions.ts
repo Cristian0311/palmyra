@@ -397,7 +397,7 @@ export function mergeBootstrapSnapshot(d: any, state: AppState, report?: Bootstr
     }
   }
 
-  const DAYS_TO_KEEP_HOT = 7;
+  const DAYS_TO_KEEP_HOT = 365;
   const cutoff = new Date();
   cutoff.setDate(cutoff.getDate() - DAYS_TO_KEEP_HOT);
   const cutoffIso = cutoff.toISOString();
