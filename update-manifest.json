@@ -1,26 +1,26 @@
 {
   "v": 1,
-  "version": "1.3.35",
+  "version": "1.3.36",
   "channel": "stable",
-  "releasedAt": "2026-12-18T04:29:12.010Z",
-  "notes": "# PALMYRA 1.3.35 — Correcciones críticas\n\n## Reportes y nómina\n- Atribución de turnos: los turnos sintéticos `recovered` ya no roban tickets de turnos reales solapados\n- Nómina por fecha: filtrada por día de negocio del turno (`businessDate`), no hora de cierre\n- Deducción por descuadre: usa el mayor positivo entre nube y local\n- Liquidaciones en Reportes: filtro de fecha incluye liquidaciones de turnos filtrados\n\n## Sincronización\n- Purga eliminada: bootstrapCloudData ya no borra ventas locales con remoteId ausentes\n- keepLocalTransactionFields: venta remota empobrecida ya no degrada copia local\n- protectSaleRow en cloudSync: conserva total, moneda, atribución y metadata locales\n- Productos archivados: status='archived' se aplica como borrado\n- Paginación: loadSales ordena por id descendente para evitar saltos\n- bootHydration: snapshot local parcial ya no vacía colecciones\n- buildSupabaseSyncState: conserva locales ausentes del remoto\n\n## POS, caja y devoluciones\n- forceCloseSessionFromReports: bloquea cierre si hay ventas en cola offline\n- Resumen salarial del POS: tolera tickets sin items\n- Devolución rápida desde historial: envía branchId, variantLabel y valida\n\n## Excel\n- Cajas, Nómina y Discrepancias usan allTransactions (sin filtros de pantalla)\n- Etiqueta de turno: ya no cae a UUID crudo\n\n## Dashboard, PWA y shell nativo\n- Dashboard: recalcula «Hoy» y últimos 7 días al cruzar medianoche\n- checkServerVersion: compara manifiesto con versión embebida además de buildId\n- Shell nativo: desregistra Service Workers y borra cachés en cada arranque\n\n## Base de datos\n- Migración 20261217120000: trigger BEFORE INSERT en local_change_inbox que impide corrupción de ventas\n- Migración destructiva 20261206220000: archivada en supabase/scripts/ (fuera de migrations/)",
+  "releasedAt": "2026-12-18T04:52:55.542Z",
+  "notes": "v1.3.36: Diagnóstico automático de integridad de datos en Reportes. Detecta ventas corruptas (total=0 con items), turnos con salario pero sin ventas, y notifica problemas críticos.",
   "rollout": 100,
   "artifacts": [
     {
       "platform": "windows",
       "name": "PALMYRA-POS-Setup.exe",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.35/PALMYRA-POS-Setup.exe",
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.36/PALMYRA-POS-Setup.exe",
       "sha256": "a66d083cf5054b89b4a4441e28aeb20f7f721a5c9780c5380f957d994e71ab0e",
       "bytes": 114615324
     },
     {
       "platform": "android",
       "name": "PALMYRA-Android.apk",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.35/PALMYRA-Android.apk",
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.36/PALMYRA-Android.apk",
       "sha256": "a997f32ffd213f6816c17dc980cbe8dbbeefd556ace6159c9f4d6a8fba7d0101",
       "bytes": 2081805
     }
   ],
   "keyId": "palmyra-stable-2026-12-standby",
-  "signature": "HGqaJsZfjCrN6gjIUV8X_lViUxzwm8OuQ2gyVcm2VkydQNDeHRXbcIc8LPd9yVLLP5H-NHln9HI7bQVftX5hIg"
+  "signature": "hn482bSJgx_hSXX2cSkynCvvYIEGE9CsTQuN48G6Yz-L7vHvmzd2rkT8bX0C4ENStv3YY1pcpNprZwsfQcBmLA"
 }
