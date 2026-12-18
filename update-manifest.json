@@ -2,8 +2,8 @@
   "v": 1,
   "version": "1.3.37",
   "channel": "stable",
-  "releasedAt": "2026-12-18T05:35:00.000Z",
-  "notes": "v1.3.37: Corrección crítica de ventas en $0. El campo cashSessionId ahora se mapea correctamente a sessionId, asegurando que las ventas se atribuyan a su turno.",
+  "releasedAt": "2026-12-18T05:55:00.000Z",
+  "notes": "v1.3.37: Corrección crítica de ventas en $0. El campo cashSessionId ahora se mapea correctamente a sessionId.",
   "rollout": 100,
   "artifacts": [
     {
@@ -17,10 +17,10 @@
       "platform": "android",
       "name": "PALMYRA-Android.apk",
       "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.37/PALMYRA-Android.apk",
-      "sha256": "a997f32ffd213f6816c17dc980cbe8dbbeefd556ace6159c9f4d6a8fba7d0101",
-      "bytes": 2081805
+      "sha256": "e08288934f378c42eddfe37659595279628f6de6ae7ed2d76bad4c8ee24e6995",
+      "bytes": 2737404
     }
   ],
   "keyId": "palmyra-stable-2026-12-standby",
-  "signature": "zhMrDL_78_0GELNyrzn95MouEnOi8e4qu5Ob6wL4d4hWZUhSnZpsLsz56iSYJx-CCEaCsg6771Gc-vXqk79f1Q"
+  "signature": "zce8ErpTL4MZ-snNuJraPb8H6tv6e-75VTgLvzmd2mGQoz2PXGYoRcINlGuVv4EyrTvsIpFRkLCS-bdT1gOskg"
 }
