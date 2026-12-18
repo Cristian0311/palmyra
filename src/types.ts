@@ -280,6 +280,15 @@ export interface CashRegisterSession {
   cloudVoided?: boolean;
   /** Fila de apoyo creada solo para mostrar tickets cuyo turno no existe. */
   recovered?: boolean;
+  /** Identificador del dispositivo que creó el turno. Evita duplicados multi-dispositivo. */
+  deviceId?: string;
+  /**
+   * Número de turno local para mostrar en la UI («Turno-N»). Se asigna UNA SOLA
+   * VEZ al abrir la sesión desde un contador monótonamente creciente y NUNCA se
+   * reasigna, de modo que borrar otros turnos no cambia las etiquetas visibles.
+   * Difiere de `turnNumber` (que refleja el contador global de Supabase).
+   */
+  displayTurnNumber?: number;
 }
 
 export interface CashMovement {

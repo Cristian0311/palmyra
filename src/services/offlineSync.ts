@@ -52,6 +52,7 @@ import {
   recoverInterruptedQueueItems
 } from './offline/durability';
 import { recordSyncMoment } from './offline/syncLedger';
+import { adjustIntervalForDevice } from '../utils/devicePerformance';
 
 
 let isProcessingQueue = false;
@@ -898,7 +899,7 @@ export function initOfflineSyncWatcher(): () => void {
         processOfflineQueue().catch(() => {}).finally(() => { void refreshOfflineQueueCounts(); });
       }
     }).catch(() => {});
-  }, 30000);
+  }, adjustIntervalForDevice(30000));
   // Arranque: hidrata cola + espejo durable y reanuda lo pendiente. Antes se
   // dependía del contador en memoria, que puede estar vacío mientras IndexedDB
   // todavía tiene operaciones: eso dejaba ventas sin subir tras reabrir.

@@ -263,8 +263,13 @@ export function resolveRemoteChange(
   return { action: "upsert", table, row: table === "sales" ? protectSaleRow(remoteRow, local) : { ...remoteRow } };
 }
 
-/** Columnas de atribución de una venta: un remoto vacío no debe soltarlas. */
-const SALE_ATTRIBUTION_COLUMNS = ["cash_session_id", "employee_id", "seller_user_id", "customer_id"] as const;
+/**
+ * Columnas de atribución de una venta: un remoto vacío no debe soltarlas.
+ * `warehouse_id` y `branch_id` se protegen para que una venta no pierda su
+ * sucursal al recibir un remoto parcial (sin almacén la venta cae en
+ * branchId="default" y desaparece de los reportes por sucursal).
+ */
+const SALE_ATTRIBUTION_COLUMNS = ["cash_session_id", "employee_id", "seller_user_id", "customer_id", "warehouse_id", "branch_id"] as const;
 
 /**
  * Una venta remota puede llegar empobrecida (total 0/ausente, moneda vacía,
@@ -292,6 +297,16 @@ function protectSaleRow(remoteRow: LocalRow, local: LocalRow | null): LocalRow {
     const localFilled = localValue !== null && localValue !== undefined && String(localValue).trim() !== "";
     if (remoteEmpty && localFilled) merged[column] = localValue;
   }
+  // warehouse_id y branch_id deben viajar juntos: transactionFromRow resuelve
+  // branchId con preferencia branchId || warehouseId. Si solo uno quedó lleno
+  // tras la protección, se replica al otro para que la resolución sea estable
+  // sin importar cuál use el camino de lectura.
+  const whId = merged.warehouse_id;
+  const brId = merged.branch_id;
+  const whEmpty = whId === null || whId === undefined || String(whId).trim() === "";
+  const brEmpty = brId === null || brId === undefined || String(brId).trim() === "";
+  if (whEmpty && !brEmpty) merged.warehouse_id = brId;
+  if (!whEmpty && brEmpty) merged.branch_id = whId;
   const remoteMetadata = merged.metadata;
   const remoteMetadataEmpty =
     remoteMetadata === null ||

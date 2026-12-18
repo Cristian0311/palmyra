@@ -18,6 +18,7 @@ import { loadSaaSContext, signInSaaSAccount, signOutSaaSAccount } from '../../se
 import { getOfflineQueue, enqueueOfflineItem, removeFromOfflineQueue, waitForOfflineQueueReady } from '../../services/offlineQueue';
 import { normalizeSemanticText, areSemanticallyEqual } from '../../utils/textUtils';
 import { getLocalDateYMD, normalizeBusinessDateYMD } from '../../utils/dateUtils';
+import { getDeviceId } from '../../services/lanPresence';
 import { localStateStorage, clearLocalStateStorage, flushLocalStateStorage } from '../../services/localStateStorage';
 import { getPalmyraScopedStorageKey } from '../../services/localScope';
 import { setCanonicalInventoryQuantity, validateTransferStock } from '../utils/inventoryTransforms';
@@ -136,39 +137,82 @@ async function flushPendingCashOperationsForSession(sessionId: string): Promise<
   return true;
 }
 
+// Guard a nivel de módulo (no React state) para evitar aperturas duplicadas
+// por race conditions entre re-renders, focus/online events, etc.
+let _moduleLevelSessionOpeningGuard = false;
+
 export function createCashActions(set: StoreSet, get: StoreGet): any {
   return {
   cashSessions: [],
   openSession: async (session) => {
+    // Guard contra race conditions: si ya hay una apertura en curso, rechazar.
+    if (_moduleLevelSessionOpeningGuard) {
+      console.warn('[openSession] Ya hay una apertura de turno en curso; se rechaza la segunda llamada.');
+      return false;
+    }
+    _moduleLevelSessionOpeningGuard = true;
+
+    try {
     const existingSessions = get().cashSessions || [];
+
+    // Ghost session prevention: si ya existe un turno abierto para este
+    // usuario+ sucursal en la fecha de hoy, NO crear otro.
+    const todayYMD = getLocalDateYMD(new Date().toISOString());
+    const alreadyOpenForToday = existingSessions.find(s =>
+      s.status === 'open' &&
+      !s.deletedAt &&
+      s.userId === session.userId &&
+      s.branchId === session.branchId &&
+      getLocalDateYMD(s.openedAt) === todayYMD
+    );
+    if (alreadyOpenForToday) {
+      console.warn('[openSession] Ya existe un turno abierto para este usuario/sucursal/hoy; reutilizando.', alreadyOpenForToday.id);
+      return true; // No crear duplicado; el caller debe detectar y usar el existente.
+    }
+
     let maxTurn = 0;
+    let maxDisplayTurn = 0;
     existingSessions.forEach(s => {
       const persisted = Number(s.turnNumber);
       if (Number.isFinite(persisted) && persisted > maxTurn) maxTurn = persisted;
+      const displayNum = Number(s.displayTurnNumber);
+      if (Number.isFinite(displayNum) && displayNum > maxDisplayTurn) maxDisplayTurn = displayNum;
     });
-    
+
+    // Contador local estable para la etiqueta «Turno-N» visible. Se asigna UNA
+    // SOLA VEZ al abrir y NUNCA se reasigna, de modo que borrar otros turnos no
+    // cambia las etiquetas de los turnos restantes.
+    const nextDisplayTurn = Math.max(maxDisplayTurn, Number(get().lastDisplayTurnNumber) || 0) + 1;
+
+    // Estampar deviceId para trazabilidad multi-dispositivo.
+    const sessionWithDevice = { ...session, deviceId: session.deviceId || getDeviceId() };
+
     // Si hay red y el plan incluye respaldo, usar RPC para garantizar integridad y turno único
     if (navigator.onLine && isCloudBusinessSyncAllowed()) {
       try {
-        const res = await callOpenSessionRPCWithId(session);
+        const res = await callOpenSessionRPCWithId(sessionWithDevice);
         if (res.success && res.data) {
           const officialSession = {
             ...res.data,
             openingBalance: Number(res.data.opening_balance || res.data.opening_amount) || 0,
             openingAmount: Number(res.data.opening_amount || res.data.opening_balance) || 0,
             turnNumber: Number(res.data.turn_number) || undefined,
-            employeeId: session.employeeId || res.data.employee_id || undefined,
-            userId: session.userId,
-            branchId: session.branchId,
-            workerName: session.workerName,
-            workingEmployeeIds: session.workingEmployeeIds?.length ? session.workingEmployeeIds : [session.userId],
+            displayTurnNumber: nextDisplayTurn,
+            employeeId: sessionWithDevice.employeeId || res.data.employee_id || undefined,
+            userId: sessionWithDevice.userId,
+            branchId: sessionWithDevice.branchId,
+            workerName: sessionWithDevice.workerName,
+            workingEmployeeIds: sessionWithDevice.workingEmployeeIds?.length ? sessionWithDevice.workingEmployeeIds : [sessionWithDevice.userId],
+            deviceId: sessionWithDevice.deviceId,
             movements: res.data.movements || []
           };
           set((state) => {
+            // Deduplicar: si por alguna razón ya existe una sesión con el mismo ID, reemplazar.
             const sessions = (state.cashSessions || []).filter(s => s.id !== officialSession.id);
             return {
               cashSessions: [...sessions, officialSession],
               lastTurnNumber: Math.max(state.lastTurnNumber, Number(officialSession.turnNumber) || 0),
+              lastDisplayTurnNumber: Math.max(Number(state.lastDisplayTurnNumber) || 0, nextDisplayTurn),
               cart: []
             };
           });
@@ -188,28 +232,39 @@ export function createCashActions(set: StoreSet, get: StoreGet): any {
     // El turno creado offline necesita un ID estable y único que también pueda
     // usar la venta offline como session_id cuando llegue a Supabase.
     const sessionWithSequentialId = {
-      ...session,
+      ...sessionWithDevice,
       // Local optimistic label only. Supabase assigns the authoritative number
       // atomically on INSERT; the queue payload must never force a client number.
       turnNumber: nextTurn,
+      // Etiqueta local estable: se asigna UNA SOLA VEZ y nunca cambia.
+      displayTurnNumber: nextDisplayTurn,
       // Keep the original stable ID. If the online insert actually succeeded
       // but its response was lost, replaying this exact operation becomes an
       // idempotent lookup instead of creating a second turn.
-      id: session.id,
-      workingEmployeeIds: session.workingEmployeeIds && session.workingEmployeeIds.length > 0 
-        ? session.workingEmployeeIds 
-        : [session.userId]
+      id: sessionWithDevice.id,
+      workingEmployeeIds: sessionWithDevice.workingEmployeeIds && sessionWithDevice.workingEmployeeIds.length > 0
+        ? sessionWithDevice.workingEmployeeIds
+        : [sessionWithDevice.userId]
     };
-    set((state) => ({ 
-      cashSessions: [...(state.cashSessions || []), sessionWithSequentialId],
-      lastTurnNumber: nextTurn,
-      cart: [] // ASEGURAR QUE EL CARRITO ESTÉ VACÍO AL ABRIR NUEVO TURNO
-    }));
+    set((state) => {
+      // Deduplicar: no añadir si ya existe una sesión con el mismo ID.
+      const exists = (state.cashSessions || []).some(s => s.id === sessionWithSequentialId.id);
+      if (exists) return {};
+      return {
+        cashSessions: [...(state.cashSessions || []), sessionWithSequentialId],
+        lastTurnNumber: nextTurn,
+        lastDisplayTurnNumber: Math.max(Number(state.lastDisplayTurnNumber) || 0, nextDisplayTurn),
+        cart: [] // ASEGURAR QUE EL CARRITO ESTÉ VACÍO AL ABRIR NUEVO TURNO
+      };
+    });
     // Offline-first: never fire-and-forget a master write. The session must
     // survive a reload and be retried through the operation queue.
     await enqueueOfflineItem('cash_session', sessionWithSequentialId, `cash-open:${sessionWithSequentialId.id}`);
     await flushLocalStateStorage();
     return true;
+    } finally {
+      _moduleLevelSessionOpeningGuard = false;
+    }
   },
   closeSession: async (sessionId, closingBalances, workerName, closingDate, discrepancyDeduction, sessionMeta, compensationOverride, businessDate) => {
     const finalClosingDate = closingDate || new Date().toISOString();

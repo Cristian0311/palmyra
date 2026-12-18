@@ -77,6 +77,7 @@ import {
   type SnapshotRowMeta,
   type StoreBridgeResult
 } from "./storeBridge";
+import { scheduleIdleTask } from "../../utils/devicePerformance";
 
 export { returnFromRow };
 
@@ -424,6 +425,137 @@ export async function hydrateFromLocalDb(
   }
 }
 
+/**
+ * Hidratación en dos fases para dispositivos lentos.
+ *
+ * Fase 1 (crítica): productos, inventario, sucursales, sesiones de caja y
+ *   ventas. Suficiente para que el POS sea interactivo en 1-2 segundos.
+ * Fase 2 (diferida): clientes, proveedores, devoluciones y traslados. Se
+ *   ejecuta en un hueco libre de CPU mediante scheduleIdleTask.
+ */
+export async function hydrateCriticalFromLocalDb(
+  companyId: string,
+  options: HydrateFromLocalDbOptions = {}
+): Promise<LocalDbSnapshot | null> {
+  const company = String(companyId ?? "").trim();
+  if (!company) return null;
+
+  try {
+    const driver = options.driver ?? (await getRuntimeDriver());
+    await driver.ready();
+
+    const [productRows, stockRows, saleRows, sessionRows, warehouseRows, settingsRows] =
+      await Promise.all([
+        rowsOf(driver, company, "products"),
+        rowsOf(driver, company, "stock_balances"),
+        rowsOf(driver, company, "sales"),
+        rowsOf(driver, company, "cash_sessions"),
+        rowsOf(driver, company, "warehouses"),
+        rowsOf(driver, company, "company_settings")
+      ]);
+
+    const transactions = await Promise.all(
+      liveRows(saleRows).map((row) => transactionFromRowWithChildren(driver, company, row))
+    );
+    const cashSessions = await Promise.all(
+      liveRows(sessionRows).map((row) => cashSessionFromRowWithChildren(driver, company, row))
+    );
+
+    const companyRow = await driver.get<LocalRow>("companies", company);
+    const hasConfigRow = settingsRows.length > 0 || Boolean(companyRow);
+    const storeConfig = hasConfigRow
+      ? storeConfigFromRow(liveRows(settingsRows)[0] ?? null, companyRow)
+      : undefined;
+
+    const branches = liveRows(warehouseRows).map(branchFromRow);
+    const snapshot: LocalDbSnapshot = {
+      products: liveRows(productRows).map(productFromRow).filter(product => !isArchivedProduct(product)),
+      inventory: liveRows(stockRows).map(inventoryFromRow),
+      customers: [],
+      suppliers: [],
+      transactions: transactions.sort((a, b) => a.date.localeCompare(b.date)),
+      cashSessions,
+      branches,
+      returns: [],
+      transfers: [],
+      ...(storeConfig ? { storeConfig } : {})
+    };
+
+    const branchId = resolveHydratedBranchId(undefined, branches);
+    if (branchId) snapshot.currentBranchId = branchId;
+
+    return isSnapshotEmpty(snapshot) ? null : snapshot;
+  } catch {
+    return null;
+  }
+}
+
+export async function hydrateDeferredFromLocalDb(
+  companyId: string,
+  options: HydrateFromLocalDbOptions = {}
+): Promise<Partial<LocalDbSnapshot>> {
+  const company = String(companyId ?? "").trim();
+  const empty: Partial<LocalDbSnapshot> = {};
+  if (!company) return empty;
+
+  try {
+    const driver = options.driver ?? (await getRuntimeDriver());
+    await driver.ready();
+
+    const [customerRows, supplierRows, returnRows, transferRows, transferItemRows] =
+      await Promise.all([
+        rowsOf(driver, company, "customers"),
+        rowsOf(driver, company, "suppliers"),
+        rowsOf(driver, company, "returns"),
+        rowsOf(driver, company, "transfers"),
+        rowsOf(driver, company, "transfer_items")
+      ]);
+
+    const itemsByParent = new Map<string, LocalRow[]>();
+    const indexItem = (key: string, item: LocalRow) => {
+      if (!key) return;
+      const list = itemsByParent.get(key);
+      if (list) { if (!list.includes(item)) list.push(item); }
+      else itemsByParent.set(key, [item]);
+    };
+    for (const item of liveRows(transferItemRows)) {
+      const parentId = typeof item.transfer_id === "string" ? item.transfer_id : "";
+      if (!parentId) continue;
+      indexItem(parentId, item);
+      indexItem(canonicalTransferId(item), item);
+    }
+
+    const transfers = liveRows(transferRows)
+      .map((row) => {
+        const children = itemsByParent.get(row.id) || itemsByParent.get(canonicalTransferId(row)) || [];
+        if (!row.product_id && children.length === 0) return null;
+        const source = row.product_id || children.length === 0
+          ? row
+          : { ...row, product_id: children[0].product_id, product_name: children[0].product_name, quantity: children[0].quantity, variant_label: children[0].variant_label };
+        const entity = transferFromRow(source);
+        const variants = children
+          .map((child) => ({
+            variantLabel: typeof child.variant_label === "string" ? child.variant_label : typeof child.variantLabel === "string" ? child.variantLabel : "",
+            quantity: Number(child.quantity) || 0
+          }))
+          .filter((entry) => entry.quantity > 0);
+        if (variants.length > 0) entity.variants = variants;
+        return entity;
+      })
+      .filter((row): row is InventoryTransfer => row !== null)
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    return {
+      customers: liveRows(customerRows).map(customerFromRow),
+      suppliers: liveRows(supplierRows).map(supplierFromRow),
+      returns: liveRows(returnRows).map(returnFromRow),
+      transfers
+    };
+  } catch {
+    return empty;
+  }
+}
+
 function countSnapshot(snapshot: LocalDbSnapshot): Record<string, number> {
   return {
     products: snapshot.products.length,
@@ -538,13 +670,11 @@ export async function initLocalDbSource(
         diagnostics.reason = "sin empresa activa para hidratar";
       } else {
         const driver = options.driver ?? (await getRuntimeDriver());
-        const snapshot = await hydrateFromLocalDb(companyId, { driver });
+        const snapshot = await hydrateCriticalFromLocalDb(companyId, { driver });
         if (!snapshot) {
           diagnostics.reason = "almacén local vacío o ilegible";
         } else {
           diagnostics.counts = countSnapshot(snapshot);
-          // El JSON legado manda: si el almacén no coincide con él, el corte no
-          // está verificado y se vuelve a sombra sin tocar la store.
           const parity = await checkLegacyParity(driver, companyId);
           if (parity) diagnostics.parity = parity;
           if (parity && !parity.ok) {
@@ -564,15 +694,8 @@ export async function initLocalDbSource(
                 diagnostics.reason =
                   "la store ya tiene datos; use VITE_LOCAL_DB_SOURCE_FORCE=1 para forzar";
               } else {
-                // La sucursal activa se conserva si sigue existiendo; solo se
-                // reescribe cuando el snapshot la deja inequívoca. Los metadatos
-                // del snapshot (sync/deleted) no forman parte del estado visible.
                 const { sync: _sync, deleted: _deleted, currentBranchId: _ignored, ...base } = snapshot;
                 const patch: Partial<LocalDbSnapshot> = { ...base };
-                // Un snapshot parcial (almacén local a medio sincronizar) no
-                // debe vaciar colecciones que la store ya tiene: solo se
-                // reemplaza una colección si el snapshot trae filas o la store
-                // la tiene vacía.
                 const currentState = store.getState() as Record<string, unknown>;
                 for (const key of Object.keys(patch) as (keyof LocalDbSnapshot)[]) {
                   if (key === "sync" || key === "deleted" || key === "currentBranchId") continue;
@@ -589,6 +712,24 @@ export async function initLocalDbSource(
                 else if (branchId) patch.currentBranchId = branchId;
                 store.setState(patch);
                 diagnostics.applied = true;
+
+                scheduleIdleTask(() => {
+                  void hydrateDeferredFromLocalDb(companyId, { driver }).then((deferred) => {
+                    if (Object.keys(deferred).length === 0) return;
+                    const currentState2 = store.getState() as Record<string, unknown>;
+                    const deferredPatch: Partial<LocalDbSnapshot> = {};
+                    for (const key of Object.keys(deferred) as (keyof LocalDbSnapshot)[]) {
+                      const incoming = deferred[key];
+                      const existing = currentState2[key as string];
+                      if (Array.isArray(incoming) && incoming.length > 0) {
+                        (deferredPatch as any)[key] = incoming;
+                      }
+                    }
+                    if (Object.keys(deferredPatch).length > 0) {
+                      store.setState(deferredPatch);
+                    }
+                  });
+                }, 2000, 4000);
               }
             }
           }

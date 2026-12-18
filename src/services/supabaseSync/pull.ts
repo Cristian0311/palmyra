@@ -966,7 +966,9 @@ async function loadCashSessions(branchId?: string, options: CashSessionOptions =
     // `voided` se traduce al estado de dominio 'cancelled' (el tipo local no
     // conoce 'voided'; Reportes agrupa ambos como ANULADO). `cloudVoided`
     // distingue el tombstone de la nube de una cancelación local.
-    status:(s.status === 'voided' ? 'cancelled' : (s.status || 'open')) as CashRegisterSession['status'],
+    // Si closed_at está puesto pero status='open', la sesión ya fue cerrada
+    // pero el status no se actualizó (bug de sync antiguo). Normalizar a 'closed'.
+    status:(s.status === 'voided' ? 'cancelled' : (s.closed_at && s.status === 'open' ? 'closed' : (s.status || 'open'))) as CashRegisterSession['status'],
     ...(s.__cloudVoided ? { cloudVoided: true as const } : {}),
     employeeId:s.employee_id || undefined,
     userId:employeeUserMap.get(s.employee_id) || s.employee_id || s.opened_by || '',
@@ -1057,11 +1059,12 @@ export async function pullOpenCashSessionsFromSupabase() {
       closedAt: row.closed_at || undefined,
       openingBalance: Number(row.opening_amount) || 0,
       openingAmount: Number(row.opening_amount) || 0,
-      status: row.status || 'open',
+      status: (row.closed_at && row.status === 'open' ? 'closed' : (row.status || 'open')),
       employeeId: row.employee_id || undefined,
       userId: row.user_id || row.employee_id || row.opened_by || '',
       workerName: row.worker_name || 'Administrador',
       workingEmployeeIds: Array.isArray(row.working_employee_ids) ? row.working_employee_ids : [row.user_id || row.employee_id || row.opened_by].filter(Boolean),
+      deviceId: row.device_id || undefined,
       movements: (movementsBySession.get(String(row.id)) || []).map((m: any) => ({
         id: m.id,
         sessionId: row.id,

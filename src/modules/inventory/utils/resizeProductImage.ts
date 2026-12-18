@@ -1,8 +1,10 @@
+import { storeProductImage } from '../../../services/imageCache';
+
 const MAX_WIDTH = 600;
 const MAX_HEIGHT = 600;
 const JPEG_QUALITY = 0.7;
 
-export function resizeProductImage(file: File): Promise<string> {
+export function resizeProductImage(file: File, productId?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
 
@@ -35,7 +37,13 @@ export function resizeProductImage(file: File): Promise<string> {
         }
 
         context.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', JPEG_QUALITY));
+        const dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
+
+        if (productId) {
+          storeProductImage(productId, dataUrl).catch(() => {});
+        }
+
+        resolve(dataUrl);
       };
       img.src = result;
     };

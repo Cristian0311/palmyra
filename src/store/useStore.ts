@@ -67,6 +67,7 @@ export const useStore = create<AppState>()(
   persist(
     (set, get) => ({
       lastTurnNumber: 0,
+      lastDisplayTurnNumber: 0,
       isSyncing: false,
       lastSyncTime: null,
       syncResult: null,
@@ -568,7 +569,8 @@ transfers: [],
     }));
   },
 
-  isInitialized: false
+  isInitialized: false,
+  archivedTransactionCount: 0
 }),
 {
   name: 'pos-store-storage',
@@ -582,9 +584,14 @@ transfers: [],
       const n = Number(session?.turnNumber);
       return Number.isFinite(n) ? Math.max(max, Math.trunc(n)) : max;
     }, 0);
+    const hydratedMaxDisplayTurn = (state?.cashSessions || []).reduce((max: number, session: any) => {
+      const n = Number(session?.displayTurnNumber);
+      return Number.isFinite(n) ? Math.max(max, Math.trunc(n)) : max;
+    }, 0);
     useStore.setState((current) => ({
       isInitialized: true,
-      lastTurnNumber: Math.max(Number(current.lastTurnNumber) || 0, hydratedMaxTurn)
+      lastTurnNumber: Math.max(Number(current.lastTurnNumber) || 0, hydratedMaxTurn),
+      lastDisplayTurnNumber: Math.max(Number(current.lastDisplayTurnNumber) || 0, hydratedMaxDisplayTurn)
     }));
 
     // Recuperación crítica del POS offline:
@@ -601,20 +608,28 @@ transfers: [],
         console.error('[Store] No se pudieron recuperar las operaciones offline:', restoreError);
       });
   },
-  partialize: (state) => ({
-    lastTurnNumber: state.lastTurnNumber,
-    // Passwords are credentials, never durable application state. POS rehydration
-    // must restore the employee identity, not a saved password.
-    users: (state.users || []).map(({ password: _password, ...user }) => user),
-    currentUser: state.currentUser ? (({ password: _password, ...user }) => user)(state.currentUser) : null,
-    currencies: state.currencies, storeConfig: state.storeConfig,
-    branches: state.branches, currentBranchId: state.currentBranchId, categories: state.categories,
-    products: state.products, inventory: state.inventory, cart: state.cart, currentCustomerId: state.currentCustomerId,
-    transactions: state.transactions, returns: state.returns, warranties: state.warranties,
-    cashSessions: state.cashSessions, transfers: state.transfers, suppliers: state.suppliers,
-    supplierOrders: state.supplierOrders, inventoryAudits: state.inventoryAudits, salarySettlements: state.salarySettlements,
-    quotes: state.quotes, timeShifts: state.timeShifts, pendingOrders: state.pendingOrders, receiptConfig: state.receiptConfig,
-    fiscalConfigs: state.fiscalConfigs, bankCards: state.bankCards
-  })
+  partialize: (state) => {
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - 7);
+    const cutoffIso = cutoff.toISOString();
+    const recentTransactions = (state.transactions || []).filter(
+      (tx) => !tx.date || tx.date >= cutoffIso
+    );
+    return {
+      lastTurnNumber: state.lastTurnNumber,
+      lastDisplayTurnNumber: state.lastDisplayTurnNumber,
+      users: (state.users || []).map(({ password: _password, ...user }) => user),
+      currentUser: state.currentUser ? (({ password: _password, ...user }) => user)(state.currentUser) : null,
+      currencies: state.currencies, storeConfig: state.storeConfig,
+      branches: state.branches, currentBranchId: state.currentBranchId, categories: state.categories,
+      products: state.products, inventory: state.inventory, cart: state.cart, currentCustomerId: state.currentCustomerId,
+      transactions: recentTransactions, returns: state.returns, warranties: state.warranties,
+      cashSessions: state.cashSessions, transfers: state.transfers, suppliers: state.suppliers,
+      supplierOrders: state.supplierOrders, inventoryAudits: state.inventoryAudits, salarySettlements: state.salarySettlements,
+      quotes: state.quotes, timeShifts: state.timeShifts, pendingOrders: state.pendingOrders, receiptConfig: state.receiptConfig,
+      fiscalConfigs: state.fiscalConfigs, bankCards: state.bankCards,
+      archivedTransactionCount: state.archivedTransactionCount,
+    };
+  }
 }
 ));

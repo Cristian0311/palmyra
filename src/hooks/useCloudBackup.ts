@@ -18,6 +18,7 @@ import {
   type CloudRestoreInput,
   type CloudRestoreOutcome
 } from "../services/localDb/backup/index";
+import { adjustIntervalForDevice } from "../utils/devicePerformance";
 
 /**
  * Respaldo cifrado en la nube, en segundo plano.
@@ -309,7 +310,7 @@ export function useCloudBackup(options: UseCloudBackupOptions = {}): UseCloudBac
 
     void tick();
     // Comprobar cada 24 h basta: la decisión real la toma `decideScheduledBackup`.
-    timer = setInterval(() => void tick(), CLOUD_BACKUP_INTERVAL_MS);
+    timer = setInterval(() => void tick(), adjustIntervalForDevice(CLOUD_BACKUP_INTERVAL_MS));
 
     const onOnline = () => {
       void tick();

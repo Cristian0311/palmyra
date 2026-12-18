@@ -126,6 +126,12 @@ export default defineConfig(() => {
         }
       },
       chunkSizeWarningLimit: 1200,
+      minify: 'esbuild',
+      target: 'es2020',
+    },
+    esbuild: {
+      drop: ['debugger'],
+      pure: ['console.log'],
     },
     resolve: {
       alias: {

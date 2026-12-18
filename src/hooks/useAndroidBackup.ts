@@ -12,6 +12,7 @@ import {
   type ScheduledBackupResult
 } from "../services/localDb/backup/schedule";
 import { getRuntimeDriver } from "../services/localDb/runtimeDriver";
+import { adjustIntervalForDevice } from "../utils/devicePerformance";
 
 /**
  * Respaldo automático del almacén local en el APK Android.
@@ -289,7 +290,7 @@ export function useAndroidBackup(): AndroidBackupController {
   useEffect(() => {
     if (!available) return;
     void runOnce(false);
-    const timer = window.setInterval(() => void runOnce(false), CHECK_INTERVAL_MS);
+    const timer = window.setInterval(() => void runOnce(false), adjustIntervalForDevice(CHECK_INTERVAL_MS));
     const onVisibility = () => {
       // La tablet puede estar días suspendida: al volver se reintenta ya.
       if (document.visibilityState === "visible") void runOnce(false);

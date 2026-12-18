@@ -84,6 +84,12 @@ export function applyDevicePerformanceProfile(): DevicePerformanceProfile {
   return profile;
 }
 
+export function adjustIntervalForDevice(baseIntervalMs: number): number {
+  const tier = getDevicePerformanceTier();
+  if (tier === "ultra" || tier === "low") return Math.round(baseIntervalMs * 3);
+  return baseIntervalMs;
+}
+
 export function scheduleIdleTask(
   task: () => void,
   delayMs = 800,

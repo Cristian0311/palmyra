@@ -17,6 +17,7 @@ import {
   type ClockTamperTelemetryClient
 } from "../services/license/telemetry";
 import { createIndexedDbLicenseStore, type LicenseKeyValueStore } from "../services/license/storage";
+import { adjustIntervalForDevice } from "../utils/devicePerformance";
 
 /**
  * Un único runtime por sesión de pestaña: el guard de solo lectura es global,
@@ -233,7 +234,7 @@ export function useLicenseRuntime(companyId?: string | null) {
       runThrottled(false, 0, true);
     })?.data?.subscription;
 
-    const timer = window.setInterval(() => runThrottled(false), REFRESH_INTERVAL_MS);
+    const timer = window.setInterval(() => runThrottled(false), adjustIntervalForDevice(REFRESH_INTERVAL_MS));
     window.addEventListener("online", handleOnline);
     window.addEventListener(PALMYRA_LOCAL_SCOPE_EVENT, handleScopeChange);
     document.addEventListener("visibilitychange", handleVisibility);

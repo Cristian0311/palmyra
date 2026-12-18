@@ -286,6 +286,7 @@ return {
   salarySettlements: mergedSalarySettlements,
   receiptConfig: data.receiptConfig ? { ...state.receiptConfig, ...data.receiptConfig } : state.receiptConfig,
   storeConfig: data.storeConfig ? { ...state.storeConfig, ...data.storeConfig } : state.storeConfig,
-  lastTurnNumber: data.lastTurnNumber !== undefined ? Math.max(state.lastTurnNumber, data.lastTurnNumber) : state.lastTurnNumber
+  lastTurnNumber: data.lastTurnNumber !== undefined ? Math.max(state.lastTurnNumber, data.lastTurnNumber) : state.lastTurnNumber,
+  lastDisplayTurnNumber: data.lastDisplayTurnNumber !== undefined ? Math.max(state.lastDisplayTurnNumber || 0, data.lastDisplayTurnNumber) : state.lastDisplayTurnNumber
 };
 }

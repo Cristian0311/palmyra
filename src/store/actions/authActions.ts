@@ -120,6 +120,7 @@ export function createAuthActions(set: StoreSet, get: StoreGet): any {
       cart: [],
       currentCustomerId: undefined,
       lastTurnNumber: 0,
+      lastDisplayTurnNumber: 0,
       activeSessionId: null
     });
 

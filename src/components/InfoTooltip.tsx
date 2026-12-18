@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { HelpCircle } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
 
 interface InfoTooltipProps {
@@ -9,15 +8,25 @@ interface InfoTooltipProps {
   position?: 'top' | 'bottom' | 'left' | 'right';
 }
 
-export function InfoTooltip({ 
-  text, 
-  className, 
-  position = 'top' 
+export function InfoTooltip({
+  text,
+  className,
+  position = 'top'
 }: InfoTooltipProps) {
   const [isVisible, setIsVisible] = useState(false);
+  const [isRendered, setIsRendered] = useState(false);
   const triggerRef = useRef<HTMLDivElement | null>(null);
   const bubbleRef = useRef<HTMLDivElement | null>(null);
   const [coords, setCoords] = useState<{ top: number; left: number } | null>(null);
+
+  useEffect(() => {
+    if (isVisible) {
+      setIsRendered(true);
+    } else {
+      const timer = setTimeout(() => setIsRendered(false), 150);
+      return () => clearTimeout(timer);
+    }
+  }, [isVisible]);
 
   useEffect(() => {
     if (!isVisible || !triggerRef.current) return;
@@ -84,26 +93,23 @@ export function InfoTooltip({
         <HelpCircle className="w-4 h-4" />
       </div>
 
-      <AnimatePresence>
-        {isVisible && (
-          <motion.div
-            ref={bubbleRef}
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
-            transition={{ duration: 0.1 }}
-            className="palmyra-tooltip pointer-events-none fixed z-[var(--z-tooltip)] w-[min(17.5rem,calc(100vw-20px))] px-2.5 py-2 text-left break-words whitespace-normal sm:w-[min(20rem,calc(100vw-24px))] sm:px-3 sm:py-2.5"
-            style={{
-              top: coords?.top ?? -9999,
-              left: coords?.left ?? -9999,
-              maxHeight: 'min(40vh, 12rem)',
-              overflowY: 'auto',
-            }}
-          >
-            {text}
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {isRendered && (
+        <div
+          ref={bubbleRef}
+          className="palmyra-tooltip pointer-events-none fixed z-[var(--z-tooltip)] w-[min(17.5rem,calc(100vw-20px))] px-2.5 py-2 text-left break-words whitespace-normal sm:w-[min(20rem,calc(100vw-24px))] sm:px-3 sm:py-2.5"
+          style={{
+            top: coords?.top ?? -9999,
+            left: coords?.left ?? -9999,
+            maxHeight: 'min(40vh, 12rem)',
+            overflowY: 'auto',
+            opacity: isVisible ? 1 : 0,
+            transform: isVisible ? 'scale(1)' : 'scale(0.95)',
+            transition: 'opacity 150ms ease, transform 150ms ease',
+          }}
+        >
+          {text}
+        </div>
+      )}
     </div>
   );
 }

@@ -51,6 +51,8 @@ import {
   HISTORY_PAGE_DEFAULT_LIMIT,
   type BootstrapReport,
 } from '../../services/supabaseSync';
+import { archiveOldTransactions, getArchivedTransactionCount } from '../../services/transactionArchive';
+import { useStore } from '../useStore';
 
 
 type StoreSet = (
@@ -383,6 +385,34 @@ export function mergeBootstrapSnapshot(d: any, state: AppState, report?: Bootstr
         .filter(c => !pendingCustomerDeleteIds.has(String(c.id)))
     : state.customers || [];
 
+  const IMAGE_MIGRATION_FLAG = 'palmyra:image-migration-done';
+  if (typeof localStorage !== 'undefined' && !localStorage.getItem(IMAGE_MIGRATION_FLAG)) {
+    const productsWithImages = products.filter((p: any) => p.image && p.image.startsWith('data:'));
+    if (productsWithImages.length > 0) {
+      import('../../services/imageCache').then(({ migrateProductImagesToIDB }) => {
+        return migrateProductImagesToIDB(productsWithImages);
+      }).then(() => {
+        localStorage.setItem(IMAGE_MIGRATION_FLAG, '1');
+      }).catch(() => {});
+    }
+  }
+
+  const DAYS_TO_KEEP_HOT = 7;
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - DAYS_TO_KEEP_HOT);
+  const cutoffIso = cutoff.toISOString();
+  const hotTransactions = mergedTransactions.filter(
+    (tx) => !tx.date || tx.date >= cutoffIso
+  );
+
+  if (mergedTransactions.length > hotTransactions.length) {
+    void archiveOldTransactions(mergedTransactions, DAYS_TO_KEEP_HOT).then(() => {
+      return getArchivedTransactionCount();
+    }).then((count) => {
+      useStore.setState({ archivedTransactionCount: count });
+    }).catch(() => {});
+  }
+
   return {
     branches,
     currentBranchId: nextBranchId,
@@ -396,7 +426,7 @@ export function mergeBootstrapSnapshot(d: any, state: AppState, report?: Bootstr
     inventory: loaded('inventory')
       ? mergeBranchInventory(d.inventory, state.inventory || [], '', pendingInventoryKeys)
       : state.inventory,
-    transactions: mergedTransactions,
+    transactions: hotTransactions,
     cashSessions: mergedCashSessions,
     transfers: mergedTransfers,
     bankCards: loaded('banks') ? mergeById(d.bankCards || [], state.bankCards || []) : state.bankCards,

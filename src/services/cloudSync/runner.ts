@@ -15,6 +15,7 @@ import { readRequestBudget } from "../requestBudget";
 import { DEFAULT_MIN_INTERVAL_MS } from "./contract";
 import { SCHEDULED_REQUEST_CEILING, type PullOutcome, type PullStatus } from "./pullEngine";
 import type { CloudSync, SyncOutcome, SyncStatus } from "./sync";
+import { adjustIntervalForDevice } from "../../utils/devicePerformance";
 
 export interface CloudSyncPullSummary {
   status: PullStatus;
@@ -285,7 +286,7 @@ export function createCloudSyncRunner(options: CloudSyncRunnerOptions): CloudSyn
     try {
       timer = timers.setInterval(() => {
         if (running) void tick();
-      }, intervalMs);
+      }, adjustIntervalForDevice(intervalMs));
     } catch {
       timer = null;
     }

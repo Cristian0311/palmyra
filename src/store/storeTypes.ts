@@ -179,6 +179,8 @@ export interface AppState {
   setDeviceAccessInviteDays: (days: number) => void;
 
   lastTurnNumber: number;
+  /** Contador persistente para `displayTurnNumber` (etiqueta local estable). */
+  lastDisplayTurnNumber: number;
 
   // Banks Module
   bankCards: import('../types').BankCard[];
@@ -205,6 +207,7 @@ export interface AppState {
   restoreCashSessionsFromBackup: () => void;
 
   isInitialized: boolean;
+  archivedTransactionCount: number;
   
   // Notificaciones Globales
   notifications: { id: string; message: string; type: 'success' | 'error' | 'warning' | 'info' | 'loading'; details?: string }[];

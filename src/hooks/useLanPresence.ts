@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { sendLanPresence } from '../services/lanPresence';
 import { canUseLanPresence } from '../services/lanHost';
 import { LAN_HUB_ENABLED } from '../services/lanHub/protocol';
+import { adjustIntervalForDevice } from '../utils/devicePerformance';
 
 const HEARTBEAT_MS = 20_000;
 
@@ -16,7 +17,7 @@ export function useLanPresence(warehouseName?: string | null) {
       void sendLanPresence(warehouseName).catch(() => { /* el POS funciona sin LAN */ });
     };
     beat();
-    const timer = window.setInterval(beat, HEARTBEAT_MS);
+    const timer = window.setInterval(beat, adjustIntervalForDevice(HEARTBEAT_MS));
     window.addEventListener('online', beat);
     return () => {
       stopped = true;

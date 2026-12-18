@@ -118,6 +118,11 @@ export default function Reports() {
   const categories = store.categories || [];
   const salarySettlements = store.salarySettlements || [];
 
+  const [sessionsVisibleCount, setSessionsVisibleCount] = useState(50);
+  const [discrepancyVisibleCount, setDiscrepancyVisibleCount] = useState(50);
+  const [movementsVisibleCount, setMovementsVisibleCount] = useState(50);
+  const [transfersVisibleCount, setTransfersVisibleCount] = useState(50);
+
   // Diagnóstico de integridad: detecta ventas corruptas (total=0 con items),
   // turnos con salario pero sin ventas, y otras inconsistencias.
   useEffect(() => {
@@ -1024,7 +1029,7 @@ export default function Reports() {
 
           <div className="overflow-hidden rounded-2xl border border-base bg-secondary">
             <ul className="divide-y divide-base">
-              {filteredCashSessions.map(session => {
+              {filteredCashSessions.slice(0, sessionsVisibleCount).map(session => {
                 const branch = branches.find(b => b.id === session.branchId);
                 const worker = findSessionEmployeeUser(session, users)?.name || session.workerName || 'Cajero';
                 const initials = (worker.match(/\b\w/g) || []).slice(0, 2).join('').toUpperCase() || 'CA';
@@ -1098,6 +1103,13 @@ export default function Reports() {
                 );
               })}
             </ul>
+            {filteredCashSessions.length > sessionsVisibleCount && (
+              <div className="p-3 border-t border-base flex justify-center">
+                <button onClick={() => setSessionsVisibleCount(c => c + 50)} className="px-6 py-2 bg-indigo-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-md active:scale-95">
+                  Cargar más ({filteredCashSessions.length - sessionsVisibleCount} restantes)
+                </button>
+              </div>
+            )}
           </div>
 
           {filteredCashSessions.length === 0 && (
@@ -1154,7 +1166,7 @@ export default function Reports() {
 
           <div className="overflow-hidden rounded-2xl border border-base bg-secondary">
             <ul className="divide-y divide-base">
-              {filteredDiscrepancySessions.map(({ session, info }) => {
+              {filteredDiscrepancySessions.slice(0, discrepancyVisibleCount).map(({ session, info }) => {
                 const branch = branches.find(b => b.id === session.branchId);
                 const worker = findSessionEmployeeUser(session, users)?.name || session.workerName || 'Cajero';
                 const initials = (worker.match(/\b\w/g) || []).slice(0, 2).join('').toUpperCase() || 'CA';
@@ -1229,6 +1241,13 @@ export default function Reports() {
                 );
               })}
             </ul>
+            {filteredDiscrepancySessions.length > discrepancyVisibleCount && (
+              <div className="p-3 border-t border-base flex justify-center">
+                <button onClick={() => setDiscrepancyVisibleCount(c => c + 50)} className="px-6 py-2 bg-indigo-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-md active:scale-95">
+                  Cargar más ({filteredDiscrepancySessions.length - discrepancyVisibleCount} restantes)
+                </button>
+              </div>
+            )}
           </div>
 
           {filteredDiscrepancySessions.length === 0 && (
@@ -1314,7 +1333,7 @@ export default function Reports() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-base text-sm">
-                  {filteredDetailedMovements.map((m) => {
+                  {filteredDetailedMovements.slice(0, movementsVisibleCount).map((m) => {
                     const dateObj = new Date(m.date);
                     const curr = currencies.find(c => c.code === m.currencyCode);
                     const rate = curr?.rateToBase || 1;
@@ -1418,7 +1437,7 @@ export default function Reports() {
 
             {/* Mobile list */}
             <ul className="divide-y divide-base md:hidden">
-              {filteredDetailedMovements.map((m) => {
+              {filteredDetailedMovements.slice(0, movementsVisibleCount).map((m) => {
                 const dateObj = new Date(m.date);
                 const curr = currencies.find(c => c.code === m.currencyCode);
                 const rate = curr?.rateToBase || 1;
@@ -1492,6 +1511,13 @@ export default function Reports() {
                 </li>
               )}
             </ul>
+            {filteredDetailedMovements.length > movementsVisibleCount && (
+              <div className="p-3 border-t border-base flex justify-center">
+                <button onClick={() => setMovementsVisibleCount(c => c + 50)} className="px-6 py-2 bg-indigo-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-md active:scale-95">
+                  Cargar más ({filteredDetailedMovements.length - movementsVisibleCount} restantes)
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1578,7 +1604,7 @@ export default function Reports() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-base text-sm">
-                  {filteredTransfers.map((t) => {
+                  {filteredTransfers.slice(0, transfersVisibleCount).map((t) => {
                     const dateObj = new Date(t.date);
                     const fromBranch = branches.find(b => b.id === t.fromBranchId);
                     const toBranch = branches.find(b => b.id === t.toBranchId);
@@ -1662,7 +1688,7 @@ export default function Reports() {
 
             {/* Mobile list */}
             <ul className="divide-y divide-base md:hidden">
-              {filteredTransfers.map((t) => {
+              {filteredTransfers.slice(0, transfersVisibleCount).map((t) => {
                 const dateObj = new Date(t.date);
                 const fromBranch = branches.find(b => b.id === t.fromBranchId);
                 const toBranch = branches.find(b => b.id === t.toBranchId);
@@ -1717,6 +1743,13 @@ export default function Reports() {
                 </li>
               )}
             </ul>
+            {filteredTransfers.length > transfersVisibleCount && (
+              <div className="p-3 border-t border-base flex justify-center">
+                <button onClick={() => setTransfersVisibleCount(c => c + 50)} className="px-6 py-2 bg-indigo-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-md active:scale-95">
+                  Cargar más ({filteredTransfers.length - transfersVisibleCount} restantes)
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

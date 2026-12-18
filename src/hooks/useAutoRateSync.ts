@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { runAutoRateSync } from '../services/autoExchangeRate';
 import { getHubSession } from '../services/lanHub/session';
+import { adjustIntervalForDevice } from '../utils/devicePerformance';
 
 /**
  * Cadencia pedida por el dueño: las consultas de tasa se hacen cada 20
@@ -76,8 +77,8 @@ export function useAutoRateSync() {
     const runHubRetry = () => attempt(true);
 
     const initial = window.setTimeout(() => { void run(); }, FIRST_CHECK_DELAY_MS);
-    const timer = window.setInterval(() => { void run(); }, AUTO_RATE_CHECK_MS);
-    const hubTimer = window.setInterval(() => { void runHubRetry(); }, AUTO_RATE_HUB_RETRY_MS);
+    const timer = window.setInterval(() => { void run(); }, adjustIntervalForDevice(AUTO_RATE_CHECK_MS));
+    const hubTimer = window.setInterval(() => { void runHubRetry(); }, adjustIntervalForDevice(AUTO_RATE_HUB_RETRY_MS));
     const onOnline = () => { void run(); };
     const onVisible = () => { if (document.visibilityState === 'visible') void run(); };
     window.addEventListener('online', onOnline);

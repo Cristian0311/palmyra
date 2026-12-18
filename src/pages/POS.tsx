@@ -33,6 +33,7 @@ import { rememberOfflinePosCredential, verifyOfflinePosCredential, rememberOffli
 import { findSessionEmployeeUser, sessionHasOwnerIdentity } from "../services/employeeCompensation";
 import { lazyWithRetry } from "../lib/lazyChunk";
 import { getLocalDateYMD } from "../utils/dateUtils";
+import { getDeviceId } from "../services/lanPresence";
 import { buildSessionTurnLabelMap, getSessionTurnLabel } from "../modules/reports/utils/sessionTurnLabels";
 import { usePendingQuote, setPendingQuoteId } from "../modules/pos/hooks/usePendingQuote";
 import PendingQuoteBanner from "../components/pos/PendingQuoteBanner";
@@ -162,6 +163,7 @@ export default function POS() {
   const openSessionForWorker = useCallback((workerId: string) => {
     return activeCashSessions.find(s =>
       s.status === 'open' &&
+      !s.closedAt &&
       (s.userId === workerId || s.workingEmployeeIds?.includes(workerId))
     ) || null;
   }, [activeCashSessions]);
@@ -231,8 +233,20 @@ export default function POS() {
 
   const fallbackSessionBranchId = currentBranchId || getWarehouseId(currentUser) || branches[0]?.id || '';
 
-  const refreshOpenSessions = useCallback(async () => {
+  // Debounce ref: evitar que refreshOpenSessions se ejecute más de una vez cada 30s
+  const lastRefreshOpenSessionsRef = useRef<number>(0);
+  const REFRESH_OPEN_SESSIONS_DEBOUNCE_MS = 30_000;
+
+  const refreshOpenSessions = useCallback(async (force = false) => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
+
+    // Debounce: si no es forzado y pasó menos de 30s desde el último refresh, saltar.
+    const now = Date.now();
+    if (!force && now - lastRefreshOpenSessionsRef.current < REFRESH_OPEN_SESSIONS_DEBOUNCE_MS) {
+      return false;
+    }
+    lastRefreshOpenSessionsRef.current = now;
+
     setIsRefreshingOpenSessions(true);
     try {
       await waitForOfflineQueueReady();
@@ -289,6 +303,50 @@ export default function POS() {
           // No pisar una mutación de caja que todavía está pendiente localmente.
           if (pendingSessionIds.has(id)) continue;
           sessionMap.set(id, session);
+        }
+
+        // DEDUPLICACIÓN MULTI-DISPOSITIVO: Si el RPC devolvió sesiones duplicadas
+        // (mismo turnNumber + fecha + worker + sucursal desde distintos dispositivos),
+        // conservar solo una. Priorizar la del dispositivo actual, luego la más reciente.
+        const localDeviceId = getDeviceId();
+        const dedupByKey = new Map<string, CashRegisterSession>();
+        for (const session of sessionMap.values()) {
+          if (session.status !== 'open' || session.deletedAt || !session.turnNumber) {
+            // Las sesiones cerradas no se deduplican (ya tienen su ID único).
+            continue;
+          }
+          const sessionDate = getLocalDateYMD(session.openedAt);
+          const dedupeKey = `${session.turnNumber}|${sessionDate}|${session.workerName || ''}|${session.branchId || ''}`;
+          const existing = dedupByKey.get(dedupeKey);
+          if (!existing) {
+            dedupByKey.set(dedupeKey, session);
+          } else {
+            // Priorizar: 1) la del dispositivo actual, 2) la más reciente
+            const existingIsLocal = existing.deviceId === localDeviceId;
+            const currentIsLocal = session.deviceId === localDeviceId;
+            if (currentIsLocal && !existingIsLocal) {
+              dedupByKey.set(dedupeKey, session);
+            } else if (currentIsLocal === existingIsLocal) {
+              const existingTime = new Date(existing.openedAt).getTime();
+              const currentTime = new Date(session.openedAt).getTime();
+              if (currentTime > existingTime) {
+                dedupByKey.set(dedupeKey, session);
+              }
+            }
+          }
+        }
+        // Eliminar duplicados del sessionMap
+        if (dedupByKey.size > 0) {
+          const keptIds = new Set(Array.from(dedupByKey.values()).map(s => s.id));
+          for (const session of Array.from(sessionMap.values())) {
+            if (session.status !== 'open' || session.deletedAt || !session.turnNumber) continue;
+            const sessionDate = getLocalDateYMD(session.openedAt);
+            const dedupeKey = `${session.turnNumber}|${sessionDate}|${session.workerName || ''}|${session.branchId || ''}`;
+            const kept = dedupByKey.get(dedupeKey);
+            if (kept && kept.id !== session.id) {
+              sessionMap.delete(session.id);
+            }
+          }
         }
 
         // Las ventas locales y remotas pueden representar la misma operación
@@ -406,7 +464,7 @@ export default function POS() {
         // descarga siempre el snapshot completo de todos los turnos abiertos que
         // el servidor exponga a este terminal. Así quedan preparados para una
         // nueva caída de red sin depender de que el turno sea el seleccionado.
-        await refreshOpenSessions();
+        await refreshOpenSessions(true); // force=true en el montaje inicial
       } catch (error) {
         console.warn('[POS] No se pudo refrescar el estado operativo al entrar:', error);
       }
@@ -417,11 +475,12 @@ export default function POS() {
   // Cuando la red vuelve, descargar inmediatamente el snapshot de los turnos
   // abiertos. También al volver al foco para cubrir móviles que recuperan red
   // mientras la aplicación estaba en segundo plano.
+  // Debounce: no ejecutar más de una vez cada 30s para evitar ghost sessions.
   useEffect(() => {
     if (!currentUser) return;
     const refresh = () => {
       if (typeof navigator !== 'undefined' && navigator.onLine) {
-        void refreshOpenSessions();
+        void refreshOpenSessions(false); // debounce aplicado
       }
     };
     window.addEventListener('online', refresh);
@@ -617,7 +676,7 @@ export default function POS() {
     const allowedIds = new Set((allowedBranches || []).map(b => b.id).filter(Boolean));
     return (activeCashSessions || [])
       .filter(s => {
-        if (s.status !== 'open' || s.deletedAt) return false;
+        if (s.status !== 'open' || s.closedAt || s.deletedAt) return false;
         // El administrador tiene alcance sobre toda la empresa; no depender de
         // allowedBranches evita ocultar una caja durante la hidratación inicial.
         if (currentUser?.role === 'admin') return true;
@@ -1478,7 +1537,9 @@ export default function POS() {
         userId: workerId,
         workerName,
         // La identidad operativa es exclusivamente el trabajador autenticado.
-        workingEmployeeIds: [workerId]
+        workingEmployeeIds: [workerId],
+        // DeviceId para trazabilidad multi-dispositivo y prevención de duplicados.
+        deviceId: getDeviceId()
       };
 
       setCurrentBranch(sessionBranchId);

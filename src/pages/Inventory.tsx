@@ -835,14 +835,14 @@ export default function Inventory() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const image = await resizeProductImage(file);
+      const image = await resizeProductImage(file, formData.id);
       setFormData(prev => ({ ...prev, image }));
     } catch (error) {
       console.error('No se pudo procesar la imagen del producto:', error);
     }
   };
 
-  const [displayLimit, setDisplayLimit] = useState(200);
+  const [displayLimit, setDisplayLimit] = useState(50);
 
   // Memoizado: sin esto la vista completa (filtro + cálculo de stock por
   // producto) se recalculaba en cada render, incluido cada carácter escrito en
@@ -1772,7 +1772,7 @@ export default function Inventory() {
             {inventoryData.full.length > displayLimit && (
               <div className="p-4 border-t border-base flex justify-center bg-secondary">
                 <button 
-                  onClick={() => setDisplayLimit(prev => prev + 200)}
+                  onClick={() => setDisplayLimit(prev => prev + 50)}
                   className="px-6 py-2 bg-indigo-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-md active:scale-95"
                 >
                   Cargar más productos ({inventoryData.full.length - displayLimit} restantes)

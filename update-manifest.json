@@ -1,26 +1,26 @@
 {
   "v": 1,
-  "version": "1.3.37",
+  "version": "1.3.38",
   "channel": "stable",
-  "releasedAt": "2026-12-18T05:55:00.000Z",
-  "notes": "v1.3.37: Corrección crítica de ventas en $0. El campo cashSessionId ahora se mapea correctamente a sessionId.",
+  "releasedAt": "2026-12-18T06:43:33.947Z",
+  "notes": "v1.3.38: Correccion critica de sesiones fantasma, numeracion de turnos estable, optimizacion de rendimiento para tablets de gama baja (virtualizacion de listas, imagenes en IndexedDB, timers adaptativos, lazy hydration), fix de integridad de datos (warehouse_id protegido en sync), eliminacion de console.log en produccion.",
   "rollout": 100,
   "artifacts": [
     {
       "platform": "windows",
       "name": "PALMYRA-POS-Setup.exe",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.37/PALMYRA-POS-Setup.exe",
-      "sha256": "5f9c8f770dac39bd86acefac519c73b873ab620a55fd752a409251211f9605d6",
-      "bytes": 114615755
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.38/PALMYRA-POS-Setup.exe",
+      "sha256": "872a9049f5f27f7033a28b222e18164aa0483b61f0b3efa26668e1747f6d5334",
+      "bytes": 114534874
     },
     {
       "platform": "android",
       "name": "PALMYRA-Android.apk",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.37/PALMYRA-Android.apk",
-      "sha256": "e08288934f378c42eddfe37659595279628f6de6ae7ed2d76bad4c8ee24e6995",
-      "bytes": 2737404
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.38/PALMYRA-Android.apk",
+      "sha256": "85f9f24cdbe66cb1eb5fde69cc2b4bb3b2f9b6b405afc87145754b22de16a568",
+      "bytes": 2692434
     }
   ],
   "keyId": "palmyra-stable-2026-12-standby",
-  "signature": "zce8ErpTL4MZ-snNuJraPb8H6tv6e-75VTgLvzmd2mGQoz2PXGYoRcINlGuVv4EyrTvsIpFRkLCS-bdT1gOskg"
+  "signature": "Zmo4LnYRCxxt1dYjlyyTG-CqvkFwQSjA1iGn10MeuW6a-mrTF5-LWyqvdN9E0VkJ7nAzgbYNKGFKOlAVWd2jdQ"
 }

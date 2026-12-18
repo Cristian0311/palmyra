@@ -256,7 +256,10 @@ export function transactionFromRow(row: LocalRow): Transaction {
     branchId: resolvedBranchId(fields),
     userId: asString(fields.userId),
     sessionId: optionalString(fields.sessionId) || optionalString(fields.cashSessionId),
-    date: asString(fields.date),
+    // La nube y algunas rutas de importación guardan solo created_at; sin este
+    // respaldo la venta queda sin fecha y pierde su posición cronológica en
+    // Reportes y en el historial del POS.
+    date: asString(fields.date) || asString(fields.createdAt),
     total: asNumber(fields.total),
     payments: asArray<Payment>(fields.payments),
     items: asArray<CartItem>(fields.items),
@@ -272,7 +275,11 @@ export function cashSessionFromRow(row: LocalRow): CashRegisterSession {
     ...fields,
     id: row.id,
     branchId: resolvedBranchId(fields),
-    openedAt: asString(fields.openedAt),
+    // created_at actúa como respaldo cuando la fila llegó sin opened_at
+    // (algunas rutas de pull y materialización solo guardan la marca temporal
+    // común). Sin él el turno queda sin fecha de apertura y el orden cronológico
+    // de la lista de turnos se rompe.
+    openedAt: asString(fields.openedAt) || asString(fields.createdAt),
     openingBalance: asNumber(fields.openingBalance),
     status: status === "open" || status === "cancelled" ? status : "closed",
     userId: asString(fields.userId),

@@ -49,17 +49,35 @@ export function isReportableTurn(session: CashRegisterSession): boolean {
 }
 
 /**
- * Etiqueta visible: numeración densa `Turno-1..N` sobre los turnos reportables,
- * en orden cronológico (el primero que se abrió es el 1). No depende del orden
- * del array de entrada ni del filtro activo, así la misma lista numera igual en
- * pantalla, en Excel y en el ticket impreso.
+ * Etiqueta visible: numeración estable basada en `displayTurnNumber` (asignado
+ * UNA SOLA VEZ al abrir la sesión). Los turnos sin `displayTurnNumber` (sesiones
+ * antiguas migradas) reciben numeración densa como fallback, en orden
+ * cronológico. No depende del orden del array de entrada ni del filtro activo,
+ * así la misma lista numera igual en pantalla, en Excel y en el ticket impreso.
+ *
+ * La diferencia clave frente a la numeración 100% densa anterior es que borrar
+ * turnos antiguos NO cambia la etiqueta de los turnos restantes: cada sesión
+ * conserva su número para siempre.
  */
 export function buildSessionTurnLabelMap(sessions: CashRegisterSession[]): Map<string, string> {
   const labels = new Map<string, string>();
-  sessions
-    .filter(isReportableTurn)
-    .sort(compareSessionsChronologically)
-    .forEach((session, index) => labels.set(session.id, `${TURN_LABEL_PREFIX}${index + 1}`));
+  const reportable = sessions.filter(isReportableTurn);
+
+  // Fallback denso solo para sesiones antiguas sin displayTurnNumber.
+  const withoutDisplayTurn = reportable
+    .filter(s => s.displayTurnNumber == null)
+    .sort(compareSessionsChronologically);
+  withoutDisplayTurn.forEach((session, index) => {
+    labels.set(session.id, `${TURN_LABEL_PREFIX}${index + 1}`);
+  });
+
+  // Sesiones con displayTurnNumber: usan su número permanente y estable.
+  for (const session of reportable) {
+    if (session.displayTurnNumber != null && Number.isFinite(session.displayTurnNumber)) {
+      labels.set(session.id, `${TURN_LABEL_PREFIX}${Math.trunc(session.displayTurnNumber)}`);
+    }
+  }
+
   return labels;
 }
 
