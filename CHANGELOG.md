@@ -1,5 +1,20 @@
 # CHANGELOG — PALMYRA POS
 
+## 1.3.36 — Diagnóstico de integridad y prevención de corrupción (2026-12-18)
+
+### Diagnóstico automático de datos
+- **Reportes:** verificación automática de integridad al cargar datos
+- Detecta ventas con `total=0` que tienen items (indicador de corrupción)
+- Identifica turnos con salario liquidado pero sin ventas completadas
+- Verifica consistencia de fechas entre ventas y turnos
+- Notifica al usuario si hay problemas críticos
+- Logs detallados en consola para diagnóstico técnico
+
+### Preparación para correcciones automáticas
+- Infraestructura de diagnóstico para futuras correcciones automáticas
+- Detección temprana de problemas de sincronización
+- Base para scripts de recuperación en el cliente
+
 ## 1.3.35 — Ventas que volvían a 0 y blindaje de sincronización (2026-12-17)
 
 ### Reportes y nómina («ventas a 0, solo salario»)
