@@ -3,7 +3,9 @@ import { sessionListTotals } from '../../../components/reports/sessionListTotals
 import { buildExcelTurnLabels, excelTurnCell } from '../turnLabels';
 
 export function generateSessionsSheet(data: ExcelExportData): any[][] {
-  const { cashSessions = [], allSessions = [], branches = [], transactions = [], baseCurrency, currencies = [] } = data;
+  const { cashSessions = [], allSessions = [], branches = [], baseCurrency, currencies = [] } = data;
+  // Ventas de cada turno desde la fuente sin filtros, igual que la pantalla.
+  const transactions = data.allTransactions ?? data.transactions ?? [];
   const turnLabels = buildExcelTurnLabels(cashSessions, allSessions);
   const baseCode = baseCurrency?.code || 'CUP';
   const branchById = new Map(branches.map(branch => [branch.id, branch]));

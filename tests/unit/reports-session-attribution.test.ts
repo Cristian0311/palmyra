@@ -197,8 +197,24 @@ test('turnos borrados de la caché no pueden ser dueño heredado', () => {
   assert.equal(resolveLegacyTransactionOwner(orphan, [tomb, alive])?.id, 'ALIVE');
 });
 
-// --- 4. Filtros de venta vendible y balance ---------------------------------
+test('un turno sintético recovered (oculto en Reportes) nunca roba tickets heredados de un turno real', () => {
+  // Turno real con ventana amplia; sus tickets heredados no traen session_id.
+  const real = session({ id: 'REAL', openedAt: '2026-10-15T08:00:00.000Z', closedAt: '2026-10-15T20:00:00.000Z' });
+  // Turno sintético que Reportes crea para alojar huérfanos: se abre más tarde
+  // (el orden descendente por apertura lo pondría primero) y su ventana
+  // [primer ticket, último ticket] cubre el ticket heredado del turno real.
+  const recovered = {
+    ...session({ id: 'recovered-w1-abc', openedAt: '2026-10-15T15:00:00.000Z', closedAt: '2026-10-15T16:00:00.000Z' }),
+    recovered: true,
+  };
+  const legacy = tx({ id: 'legacy-1', branchId: 'w1', date: '2026-10-15T15:30:00.000Z', total: 250 });
 
+  assert.equal(resolveLegacyTransactionOwner(legacy, [real, recovered])?.id, 'REAL');
+  assert.deepEqual(getCompletedTransactionsForSession(real, [legacy], [real, recovered]).map(t => t.id), ['legacy-1']);
+  assert.deepEqual(getCompletedTransactionsForSession(recovered, [legacy], [real, recovered]).map(t => t.id), []);
+});
+
+// --- 4. Filtros de venta vendible y balance ---------------------------------
 test('refunded, deleted y AJUSTE_* nunca se imputan al turno por ningún camino', () => {
   const x = session({ id: 'X', openedAt: '2026-10-15T10:00:00.000Z', closedAt: '2026-10-15T12:00:00.000Z' });
   const noisy = [

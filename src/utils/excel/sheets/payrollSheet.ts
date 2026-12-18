@@ -15,7 +15,10 @@ function emptyBucket(name: string): CommissionBucket {
 }
 
 export function generatePayrollSheet(data: ExcelExportData): any[][] {
-  const { salarySettlements = [], cashSessions = [], allSessions = [], transactions = [], products = [], baseCurrency, users = [] } = data;
+  const { salarySettlements = [], cashSessions = [], allSessions = [], products = [], baseCurrency, users = [] } = data;
+  // La nómina se calcula con todas las ventas del equipo, no con el subconjunto
+  // filtrado de la pestaña activa (con filtro, comisiones y logros caían a 0).
+  const transactions = data.allTransactions ?? data.transactions ?? [];
   const compensation = data.companyCompensation || { mode: 'fixed_product' as const, percentRate: 0 };
   const turnLabels = buildExcelTurnLabels(cashSessions, allSessions);
   const baseCode = baseCurrency?.code || 'CUP';

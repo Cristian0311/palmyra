@@ -101,10 +101,11 @@ export default function POSSalarySummaryModal(props: ModalProps) {
                 }
 
                 // Group products for display
-                const groupedProducts: { [name: string]: number } = {};                sessionTransactions.forEach(tx => {
-                  tx.items.forEach(item => {
+                const groupedProducts: { [name: string]: number } = {};
+                sessionTransactions.forEach(tx => {
+                  (tx.items || []).forEach(item => {
                     const name = typeof item.product === 'string' ? item.product : item.product?.name;
-                    if (name) groupedProducts[name] = (groupedProducts[name] || 0) + item.quantity;
+                    if (name) groupedProducts[name] = (groupedProducts[name] || 0) + (Number(item.quantity) || 0);
                   });
                 });
 

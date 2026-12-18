@@ -48,6 +48,65 @@ export function keepLocalItemNames<T extends Record<string, any>>(
   return touched ? { ...remoteItem, items } : remoteItem;
 }
 
+const TRANSACTION_IDENTITY_FIELDS = ['sessionId', 'branchId', 'userId', 'cashierName', 'customerId', 'ticketNumber'] as const;
+
+/**
+ * Fusiona una venta remota con su copia local sin degradarla. La nube puede
+ * devolver una fila empobrecida (total 0 por un journal sin total, sin líneas
+ * ni pagos, sin turno ni vendedor); reemplazar la copia local con eso dejaba
+ * la venta en 0 y la desatribuía del turno/empleado (el salario, que se
+ * calcula aparte, seguía apareciendo). Regla: el remoto manda en lo que trae,
+ * pero un campo vacío o en 0 nunca borra un valor local válido.
+ */
+export function keepLocalTransactionFields<T extends Record<string, any>>(
+  remoteTx: T | undefined,
+  localTx: T | undefined
+): T | undefined {
+  if (!remoteTx || !localTx) return remoteTx;
+  const merged: any = keepLocalItemNames(keepLocalBusinessDate(remoteTx, localTx)!, localTx) || remoteTx;
+  const patch: Record<string, any> = {};
+
+  const localTotal = Number(localTx.total);
+  const remoteTotal = Number(merged.total);
+  const remoteTotalLost = !(Number.isFinite(remoteTotal) && remoteTotal > 0) && Number.isFinite(localTotal) && localTotal > 0;
+  if (remoteTotalLost) {
+    patch.total = localTotal;
+    for (const key of ['subtotal', 'tax', 'discount']) {
+      if (!(Number(merged[key]) > 0) && Number(localTx[key]) > 0) patch[key] = localTx[key];
+    }
+  }
+
+  if ((!Array.isArray(merged.items) || merged.items.length === 0) &&
+      Array.isArray(localTx.items) && localTx.items.length > 0) {
+    patch.items = localTx.items;
+  }
+  if ((!Array.isArray(merged.payments) || merged.payments.length === 0) &&
+      Array.isArray(localTx.payments) && localTx.payments.length > 0) {
+    patch.payments = localTx.payments;
+  }
+  if ((!Array.isArray(merged.changePayments) || merged.changePayments.length === 0) &&
+      Array.isArray(localTx.changePayments) && localTx.changePayments.length > 0) {
+    patch.changePayments = localTx.changePayments;
+  }
+  if (!(Number(merged.changeGiven) > 0) && Number(localTx.changeGiven) > 0) {
+    patch.changeGiven = localTx.changeGiven;
+  }
+
+  for (const key of TRANSACTION_IDENTITY_FIELDS) {
+    if (!String(merged[key] ?? '').trim() && String(localTx[key] ?? '').trim()) patch[key] = localTx[key];
+  }
+  if ((!Array.isArray(merged.sellerEmployeeIds) || merged.sellerEmployeeIds.length === 0) &&
+      Array.isArray(localTx.sellerEmployeeIds) && localTx.sellerEmployeeIds.length > 0) {
+    patch.sellerEmployeeIds = localTx.sellerEmployeeIds;
+  }
+  if (!Number.isFinite(Date.parse(String(merged.date || ''))) &&
+      Number.isFinite(Date.parse(String(localTx.date || '')))) {
+    patch.date = localTx.date;
+  }
+
+  return Object.keys(patch).length ? { ...merged, ...patch } : merged;
+}
+
 export function replaceRemoteRecords<T extends Record<string, any>>(
   remoteData: T[] | undefined,
   localData: T[],

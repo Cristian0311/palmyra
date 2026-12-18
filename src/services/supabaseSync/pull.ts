@@ -657,7 +657,11 @@ async function loadSales(branchId?: string, limit = 500, cashSessionIds?: string
       // SHIFT, in contrast, is downloaded (1.3.31): its tickets are real and
       // must stay anchored to their true shift instead of a synthesized ghost.
       .neq('status', 'voided')
-      .order('created_at', { ascending: false });
+      // Desempate por id: sin él, la paginación por offset con `created_at`
+      // empatados (varias ventas en el mismo instante) se salta o duplica
+      // filas entre páginas.
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false });
     if (options.sinceIso) salesQ = salesQ.gte('created_at', options.sinceIso);
     if (options.beforeIso && options.beforeId) {
       // Keyset por tupla (created_at, id): los empates de fecha no se saltan.

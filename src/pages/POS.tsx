@@ -37,6 +37,7 @@ import { buildSessionTurnLabelMap, getSessionTurnLabel } from "../modules/report
 import { usePendingQuote, setPendingQuoteId } from "../modules/pos/hooks/usePendingQuote";
 import PendingQuoteBanner from "../components/pos/PendingQuoteBanner";
 import { describeCheckoutError } from "../store/actions/posActions";
+import { keepLocalTransactionFields } from "../store/utils/replaceRemoteRecords";
 const POSStartupScreen = lazyWithRetry(() => import("./POSStartupScreen"));
 const CheckoutModal = lazyWithRetry(() => import("../components/pos/CheckoutModal"));
 
@@ -312,7 +313,10 @@ export default function POS() {
           // confirme/reconcilie la operación. Evitamos que un pull intermedio
           // la haga desaparecer o retroceda de estado.
           if ([...localIds].some(id => pendingTransactionIds.has(id)) || local?.offlinePending === true) continue;
-          transactionMap.set(key, transaction);
+          if (local?.deletedAt) continue;
+          // Una fila remota empobrecida (total 0, sin líneas/pagos, sin turno
+          // ni vendedor) no debe degradar la copia local ya conocida.
+          transactionMap.set(key, keepLocalTransactionFields(transaction, local) ?? transaction);
         }
 
         const inventoryMap = new Map<string, any>();
@@ -765,11 +769,20 @@ export default function POS() {
     try {
       const returnId = generateId();
       const prodId = typeof (item.product as any) === 'object' ? (item.product?.id || '') : (item.product || '');
+      const quantity = Math.max(0, Math.floor(Number(item.quantity) || 0));
+      if (!prodId || quantity <= 0) {
+        setPosError("No se puede devolver esta línea: producto o cantidad inválidos");
+        setReturnConfirm(null);
+        return;
+      }
+      const variantLabel = typeof item.variantLabel === 'string' && item.variantLabel.trim() ? item.variantLabel.trim() : undefined;
       const returnData = {
         id: returnId,
         transactionId: tx.id,
         productId: prodId,
-        quantity: item.quantity,
+        quantity,
+        variantLabel,
+        branchId: tx.branchId || currentSession?.branchId || undefined,
         reason: 'Devolución de cliente',
         date: new Date().toISOString(),
         status: 'pending' as const,

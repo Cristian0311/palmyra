@@ -1,5 +1,96 @@
 # CHANGELOG — PALMYRA POS
 
+## 1.3.35 — Ventas que volvían a 0 y blindaje de sincronización (2026-12-17)
+
+### Reportes y nómina («ventas a 0, solo salario»)
+- Atribución: los turnos sintéticos `recovered` (ocultos en Reportes) ya no
+  roban los tickets heredados de los turnos reales solapados
+  (`buildLegacyOwnerResolver`), que es lo que dejaba turnos con 0 ventas
+  mientras su salario seguía apareciendo.
+- La nómina filtrada por fecha usa el día de negocio del turno
+  (`businessDate`), no la hora de cierre; un turno retrospectivo ya no
+  desaparece de la nómina del día elegido.
+- `getSessionDiscrepancyInfo`: un `discrepancyDeductionApplied = 0` devuelto
+  por la nube ya no tapa la deducción real de la liquidación (se toma el mayor
+  positivo de ambas fuentes).
+- Reportes: la fecha de filtro de liquidaciones incluye las que pertenecen a
+  los turnos filtrados aunque su `settlement.date` caiga en otro día.
+
+### Sincronización (no perder ni degradar ventas)
+- `bootstrapCloudData`/`mergeBootstrapSnapshot`: se eliminó la purga que
+  borraba ventas locales con `remoteId` ausentes de la descarga acotada
+  (ventana de 90 días / tope de 300 filas); las ventas locales ya no
+  desaparecen al entrar a Reportes.
+- `buildSupabaseSyncState` (sincronización completa): ya no usa
+  `replaceRemoteRecords` para ventas; conserva las locales ausentes del remoto,
+  respeta lápidas locales y protege las ventas en cola offline; las filas
+  remotas se fusionan con `keepLocalTransactionFields`.
+- Nuevo `keepLocalTransactionFields`: una venta remota empobrecida (total 0,
+  sin líneas/pagos, sin turno/vendedor/cliente) ya no degrada la copia local.
+  Se aplica en bootstrap, refresco de sucursal, pull del turno abierto en POS y
+  en el snapshot completo.
+- `cloudSync/pull.ts`: `protectSaleRow` conserva total, moneda, atribución y
+  metadata locales cuando el remoto llega vacío; los productos con
+  `status = 'archived'` que llegan por pull se aplican como borrado (veto de
+  archivados que faltaba en esta capa).
+- `loadSales` ordena también por `id` descendente para que la paginación por
+  offset no salte ni duplique ventas con `created_at` empatado.
+- `loadReturnsWarrantiesQuotesTimePayroll`: paginación completa por lotes
+  (antes `.limit(200)` recortaba devoluciones, garantías, cotizaciones,
+  turnos de personal, nóminas y auditorías marcándolo como `ok`).
+- `bootHydration`: un snapshot local parcial ya no vacía colecciones que la
+  store ya tiene.
+
+### POS, caja y devoluciones
+- `forceCloseSessionFromReports` bloquea el cierre si hay ventas del turno en
+  la cola offline (mismo criterio que `closeSession`), para que el replay no
+  quede rechazado con `invalid_cash_session` después de guardar la liquidación.
+- El resumen salarial del POS tolera tickets sin `items`.
+- La devolución rápida desde el historial de POS envía `branchId`,
+  `variantLabel` y valida producto/cantidad antes de crearla.
+
+### Excel
+- Cajas, Nómina y Discrepancias usan `allTransactions` (sin los filtros de
+  pantalla) y no la lista filtrada de la pestaña activa; la etiqueta de turno
+  ya no cae a un UUID crudo cuando el turno no está en la lista filtrada.
+
+### Dashboard, PWA y shell nativo
+- Dashboard recalcula «Hoy» y los últimos 7 días al cruzar medianoche,
+  cambiar de día o volver a la app (antes quedaba congelado en la fecha del
+  montaje).
+- `checkServerVersion` compara el manifiesto con la versión embebida
+  (`__APP_VERSION__`) además de `buildId`: un primer arranque sin `buildId`
+  guardado ya no se marca a sí mismo como actualizado.
+- En el shell nativo (APK/Electrón) se desregistran Service Workers y se
+  borran las cachés del shell en cada arranque (sin tocar IndexedDB ni
+  localStorage), corrigiendo la tablet que seguía mostrando turnos viejos.
+
+### Base de datos (pendiente de aplicar en producción)
+- Nueva migración `20261217120000_guard_inbox_sale_integrity.sql`: trigger
+  `BEFORE INSERT` en `local_change_inbox` que impide que un upsert del journal
+  ponga `sales.total` en 0, la pase a moneda vacía, resucite una venta
+  `voided`, le quite turno/empleado/vendedor/cliente, le mueva `created_at` o
+  le vacíe `metadata`. No se ha ejecutado en producción.
+- Migración destructiva `20261206220000_mare_clear_reports_transfers_and_bank.sql`
+  archivada en `supabase/scripts/` (fuera de `migrations/`): si se hubiera
+  aplicado de nuevo, habría borrado ventas/pagos/turnos/movimientos bancarios
+  de MARE. Ya no se ejecuta automáticamente.
+
+### Limitaciones conocidas del servidor (requieren migraciones futuras)
+- El materializador sobrescribe `sales` sin guarda de versión: un dispositivo
+  con journal viejo puede reescribir una venta ya corregida. La migración
+  `20261217120000` mitiga esto en el `INSERT` del inbox, pero no cubre todos
+  los campos ni el caso de primera materialización.
+- El materializador borra filas hijas (`payments`, `cash_movements`,
+  `stock_movements`, etc.) sin verificar versión: un tombstone viejo puede
+  borrar una fila nueva con el mismo ID.
+- El cron `palmyra-normalize-sale-currency` reescribe campos que el
+  materializador controla, creando una ventana de 0-10 minutos con valores
+  incorrectos.
+- El materializador fija `updated_at = now()` en cada UPSERT, rompiendo el LWW
+  del cliente: después de push→materialize→pull, el remoto siempre parece más
+  nuevo.
+
 ## 1.3.34 — Rotación de la clave de firma del manifiesto (2026-12-13)
 
 - La clave `palmyra-stable-2026-11` se perdió con la carpeta de custodia del

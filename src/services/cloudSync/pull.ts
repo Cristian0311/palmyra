@@ -25,6 +25,7 @@ import type {
   LocalTable,
   MutationMeta
 } from "../localDb/contract";
+import { isArchivedProduct } from "../../utils/catalogVisibility";
 
 /** Tope por defecto de filas aplicadas en una transacción. */
 export const DEFAULT_PULL_MAX_ROWS = 500;
@@ -205,7 +206,11 @@ export function resolveRemoteChange(
   }
 
   const deletedAt = change.deleted_at ?? remoteRow?.deleted_at ?? null;
-  const isTombstone = change.tombstone === true || Boolean(deletedAt);
+  // `palmyra_archive_product` no borra la fila: la deja con `status='archived'`.
+  // Sin este veto, el pull la escribía como fila viva en localDb y el producto
+  // borrado en otro equipo reaparecía al proyectar el almacén local.
+  const archivedProduct = table === "products" && isArchivedProduct(remoteRow as any);
+  const isTombstone = change.tombstone === true || Boolean(deletedAt) || archivedProduct;
 
   if (isTombstone) {
     const remoteVersion = remoteRow ? remoteRow.version : change.version;
@@ -255,7 +260,51 @@ export function resolveRemoteChange(
     // Misma versión y marca de tiempo: no hay nada que escribir.
     return { action: "skip", table, id, reason: "duplicate" };
   }
-  return { action: "upsert", table, row: { ...remoteRow } };
+  return { action: "upsert", table, row: table === "sales" ? protectSaleRow(remoteRow, local) : { ...remoteRow } };
+}
+
+/** Columnas de atribución de una venta: un remoto vacío no debe soltarlas. */
+const SALE_ATTRIBUTION_COLUMNS = ["cash_session_id", "employee_id", "seller_user_id", "customer_id"] as const;
+
+/**
+ * Una venta remota puede llegar empobrecida (total 0/ausente, moneda vacía,
+ * sin turno ni vendedor, metadata `{}`). Aplicarla tal cual sobre una copia
+ * local completa dejaba la venta en 0 o la desatribuía de su turno: en
+ * Reportes el turno quedaba sin ventas y el salario seguía. El remoto sigue
+ * siendo autoridad en todo lo que trae con valor; solo se conserva el dato
+ * local cuando el remoto viene vacío o en 0.
+ */
+function protectSaleRow(remoteRow: LocalRow, local: LocalRow | null): LocalRow {
+  const merged: LocalRow = { ...remoteRow };
+  if (!local) return merged;
+  const remoteTotal = Number(merged.total);
+  const localTotal = Number(local.total);
+  if (!(Number.isFinite(remoteTotal) && remoteTotal > 0) && Number.isFinite(localTotal) && localTotal > 0) {
+    merged.total = localTotal;
+  }
+  const remoteCurrency = typeof merged.currency_code === "string" ? merged.currency_code.trim() : "";
+  const localCurrency = typeof local.currency_code === "string" ? local.currency_code.trim() : "";
+  if (!remoteCurrency && localCurrency) merged.currency_code = localCurrency;
+  for (const column of SALE_ATTRIBUTION_COLUMNS) {
+    const remoteValue = merged[column];
+    const localValue = local[column];
+    const remoteEmpty = remoteValue === null || remoteValue === undefined || String(remoteValue).trim() === "";
+    const localFilled = localValue !== null && localValue !== undefined && String(localValue).trim() !== "";
+    if (remoteEmpty && localFilled) merged[column] = localValue;
+  }
+  const remoteMetadata = merged.metadata;
+  const remoteMetadataEmpty =
+    remoteMetadata === null ||
+    remoteMetadata === undefined ||
+    (typeof remoteMetadata === "object" && !Array.isArray(remoteMetadata) && Object.keys(remoteMetadata as Record<string, unknown>).length === 0) ||
+    (typeof remoteMetadata === "string" && remoteMetadata.trim() === "" );
+  const localMetadata = local.metadata;
+  const localMetadataFilled =
+    localMetadata !== null &&
+    localMetadata !== undefined &&
+    !(typeof localMetadata === "object" && !Array.isArray(localMetadata) && Object.keys(localMetadata as Record<string, unknown>).length === 0);
+  if (remoteMetadataEmpty && localMetadataFilled) merged.metadata = localMetadata;
+  return merged;
 }
 
 /**

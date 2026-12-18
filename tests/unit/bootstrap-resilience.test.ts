@@ -108,6 +108,7 @@ function makeSupabase(companyId: string, options: { failTables?: FailMap; dbPatc
       limit: null as number | null,
       range: null as [number, number] | null,
       order: null as [string, boolean] | null,
+      orders: [] as Array<[string, boolean]>,
       single: null as 'single' | 'maybe' | null,
     };
     const builder: any = {
@@ -119,7 +120,12 @@ function makeSupabase(companyId: string, options: { failTables?: FailMap; dbPatc
       gte(col: string, val: string) { state.filters.push(r => String(r?.[col] ?? '') >= String(val)); return builder; },
       lt(col: string, val: string) { state.filters.push(r => String(r?.[col] ?? '') < String(val)); return builder; },
       or() { return builder; },
-      order(col: string, opts?: { ascending?: boolean }) { state.order = [col, opts?.ascending !== false]; return builder; },
+      order(col: string, opts?: { ascending?: boolean }) {
+        const entry: [string, boolean] = [col, opts?.ascending !== false];
+        state.orders.push(entry);
+        state.order = state.orders[0];
+        return builder;
+      },
       limit(n: number) { state.limit = Number(n); return builder; },
       range(a: number, b: number) { state.range = [Number(a), Number(b)]; return builder; },
       single() { state.single = 'single'; return builder; },
@@ -130,13 +136,15 @@ function makeSupabase(companyId: string, options: { failTables?: FailMap; dbPatc
         }
         let rows = (db[table] || []).slice();
         for (const filter of state.filters) rows = rows.filter(filter);
-        if (state.order) {
-          const [col, ascending] = state.order;
+        if (state.orders.length) {
           rows.sort((a, b) => {
-            const left = String(a?.[col] ?? '');
-            const right = String(b?.[col] ?? '');
-            if (left === right) return 0;
-            return (left < right ? -1 : 1) * (ascending ? 1 : -1);
+            for (const [col, ascending] of state.orders) {
+              const left = String(a?.[col] ?? '');
+              const right = String(b?.[col] ?? '');
+              if (left === right) continue;
+              return (left < right ? -1 : 1) * (ascending ? 1 : -1);
+            }
+            return 0;
           });
         }
         if (state.range) rows = rows.slice(state.range[0], state.range[1] + 1);

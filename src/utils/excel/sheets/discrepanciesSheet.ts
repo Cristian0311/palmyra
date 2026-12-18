@@ -11,7 +11,9 @@ interface DiscrepancyDetail {
 }
 
 export function generateDiscrepanciesSheet(data: ExcelExportData): any[][] {
-  const { cashSessions = [], allSessions = [], transactions = [], branches = [], baseCurrency, currencies = [] } = data;
+  const { cashSessions = [], allSessions = [], branches = [], baseCurrency, currencies = [] } = data;
+  // El esperado del turno es el mismo que en pantalla: todas las ventas.
+  const transactions = data.allTransactions ?? data.transactions ?? [];
   const baseCode = baseCurrency?.code || 'CUP';
   const turnLabels = buildExcelTurnLabels(cashSessions, allSessions);
   const branchById = new Map(branches.map(branch => [branch.id, branch]));

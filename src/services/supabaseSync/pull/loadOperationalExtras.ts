@@ -32,21 +32,34 @@ export async function loadReturnsWarrantiesQuotesTimePayroll(options: Operationa
   const since = options.sinceIso;
   const rowLimit = Math.max(1, Math.trunc(options.limit ?? 1000));
 
-  const withWindow = (query: any, column: string) => {
-    let q = query;
-    if (since) q = q.gte(column, since);
-    return q.limit(rowLimit);
+  // Paginación completa por lotes: un `.limit(rowLimit)` fijo recortaba en
+  // silencio devoluciones, garantías, cotizaciones, turnos de personal y
+  // nóminas cuando la empresa superaba el tope, y la sección se marcaba `ok`.
+  const fetchAll = async (table: string, column: string): Promise<any[]> => {
+    const rows: any[] = [];
+    for (let from = 0; ; from += rowLimit) {
+      let q = supabase.from(table).select('*').eq('company_id', tenant.companyId);
+      if (since) q = q.gte(column, since);
+      const { data, error } = await q
+        .order(column, { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, from + rowLimit - 1);
+      if (error) throw error;
+      if (!data?.length) break;
+      rows.push(...data);
+      if (data.length < rowLimit) break;
+    }
+    return rows;
   };
 
   const [rr,w,qs,ts,pr,aa] = await Promise.all([
-    withWindow(supabase.from('sales_returns').select('*').eq('company_id',tenant.companyId).order('created_at',{ascending:false}), 'created_at'),
-    withWindow(supabase.from('warranties').select('*').eq('company_id',tenant.companyId).order('created_at',{ascending:false}), 'created_at'),
-    withWindow(supabase.from('quotes').select('*').eq('company_id',tenant.companyId).order('created_at',{ascending:false}), 'created_at'),
-    withWindow(supabase.from('employee_time_shifts').select('*').eq('company_id',tenant.companyId).order('clock_in',{ascending:false}), 'clock_in'),
-    withWindow(supabase.from('payroll_runs').select('*').eq('company_id',tenant.companyId).order('created_at',{ascending:false}), 'created_at'),
-    withWindow(supabase.from('inventory_audits').select('*').eq('company_id',tenant.companyId).order('created_at',{ascending:false}), 'created_at'),
+    fetchAll('sales_returns', 'created_at').then(data => ({ data })),
+    fetchAll('warranties', 'created_at').then(data => ({ data })),
+    fetchAll('quotes', 'created_at').then(data => ({ data })),
+    fetchAll('employee_time_shifts', 'clock_in').then(data => ({ data })),
+    fetchAll('payroll_runs', 'created_at').then(data => ({ data })),
+    fetchAll('inventory_audits', 'created_at').then(data => ({ data })),
   ]);
-  for(const x of [rr,w,qs,ts,pr,aa]) if(x.error) throw x.error;
 
   const runIds = (pr.data || []).map((run:any) => run.id).filter(Boolean);
   // Las líneas hijas se descargan completas (paginadas por id): un tope por

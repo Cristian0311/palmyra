@@ -358,3 +358,78 @@ test("el límite por defecto es conservador", () => {
   assert.ok(DEFAULT_PULL_MAX_ROWS > 0);
   assert.ok(DEFAULT_PULL_MAX_ROWS <= 1000);
 });
+
+test("una venta remota empobrecida no degrada la copia local", async () => {
+  const driver = await makeDriver();
+  const local = makeRow("s1", {
+    version: 3,
+    updated_at: at(10),
+    total: 250,
+    currency_code: "CUP",
+    cash_session_id: "sess-1",
+    employee_id: "emp-1",
+    seller_user_id: "emp-1",
+    customer_id: "cust-1",
+    metadata: { businessDate: "2026-06-01" }
+  });
+  await driver.put("sales", [local]);
+
+  const remote = makeRow("s1", {
+    version: 4,
+    updated_at: at(20),
+    total: 0,
+    currency_code: "",
+    cash_session_id: null,
+    employee_id: "",
+    seller_user_id: null,
+    customer_id: null,
+    metadata: {}
+  });
+  const report = await planRemoteChanges({
+    localDriver: driver,
+    changes: [{ table: "sales", row: remote }],
+    companyId: COMPANY
+  });
+
+  assert.equal(report.applied.sales, 1);
+  const stored = await driver.get<LocalRow>("sales", "s1");
+  assert.equal(stored?.total, 250, "el total 0 remoto no borra el total local");
+  assert.equal(stored?.currency_code, "CUP");
+  assert.equal(stored?.cash_session_id, "sess-1", "la venta sigue atribuida a su turno");
+  assert.equal(stored?.employee_id, "emp-1");
+  assert.equal(stored?.seller_user_id, "emp-1");
+  assert.equal(stored?.customer_id, "cust-1");
+  assert.deepEqual(stored?.metadata, { businessDate: "2026-06-01" });
+  assert.equal(stored?.version, 4, "el remoto sigue siendo la versión vigente");
+});
+
+test("un producto archivado en la nube se aplica como borrado y no reaparece en localDb", async () => {
+  const driver = await makeDriver();
+  await driver.put("products", [
+    makeRow("p-arch", { version: 2, updated_at: at(10), status: "active" })
+  ]);
+
+  const report = await planRemoteChanges({
+    localDriver: driver,
+    changes: [{
+      table: "products",
+      row: makeRow("p-arch", { version: 3, updated_at: at(20), status: "archived" })
+    }],
+    companyId: COMPANY
+  });
+
+  assert.equal(report.applied.products, 1);
+  const stored = await driver.get<LocalRow>("products", "p-arch");
+  assert.ok(!stored || stored.deleted_at, "el producto archivado queda como lápida local");
+
+  const ghost = await planRemoteChanges({
+    localDriver: driver,
+    changes: [{
+      table: "products",
+      row: makeRow("p-new", { version: 1, updated_at: at(20), status: "archived" })
+    }],
+    companyId: COMPANY
+  });
+  assert.equal(ghost.skipped, 1, "un archivado que no existe localmente no se escribe");
+  assert.equal(await driver.get("products", "p-new"), null);
+});

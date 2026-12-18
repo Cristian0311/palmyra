@@ -112,9 +112,28 @@ export default function Dashboard() {
     return `${symbol}${formatted}`;
   };
 
+  // Tick de día: con la app abierta cruzando medianoche, «Hoy» y el gráfico de
+  // 7 días deben recalcularse aunque no cambien las ventas (el memo leía
+  // `new Date()` sin dependencia temporal y se quedaba con la fecha de ayer).
+  const [todayKey, setTodayKey] = useState(() => getLocalDateYMD(new Date().toISOString()));
+  useEffect(() => {
+    const refresh = () => setTodayKey(prev => {
+      const next = getLocalDateYMD(new Date().toISOString());
+      return next === prev ? prev : next;
+    });
+    const timer = window.setInterval(refresh, 60_000);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, []);
+
   const isToday = (dateStr: string) => {
     if (!dateStr) return false;
-    return getLocalDateYMD(dateStr) === getLocalDateYMD(new Date().toISOString());
+    return getLocalDateYMD(dateStr) === todayKey;
   };
 
   // Filter transactions based on selected branch or all.
@@ -138,7 +157,8 @@ export default function Dashboard() {
 
   const todayTransactions = useMemo(() => 
     filteredTransactions.filter(t => isToday(t.date)),
-    [filteredTransactions]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filteredTransactions, todayKey]
   );
 
   const totalSalesToday = useMemo(
@@ -236,7 +256,8 @@ export default function Dashboard() {
       });
     }
     return data;
-  }, [filteredTransactions]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filteredTransactions, todayKey]);
 
   // Sales by Currency Today with breakdown of cash vs transfer
   const salesByCurrency = useMemo(() => {

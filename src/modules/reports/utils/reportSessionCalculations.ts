@@ -147,7 +147,12 @@ function buildLegacyOwnerResolver(sessions: readonly CashRegisterSession[]): Leg
   const byWarehouse = new Map<string, CashRegisterSession[]>();
   const windows = new Map<string, SessionWindow | null>();
   for (const session of sessions) {
-    if (!session?.id || session.deletedAt) continue;
+    // Los turnos `recovered` son sintéticos (se crean al vuelo para alojar
+    // tickets huérfanos) y están ocultos en Reportes. Si fueran dueños
+    // heredados robarían los tickets sin `session_id` de los turnos reales
+    // solapados: el turno real quedaba con 0 ventas y su salario seguía
+    // calculándose. Solo un turno real y visible puede heredar tickets.
+    if (!session?.id || session.deletedAt || session.recovered) continue;
     const window = sessionWindow(session);
     windows.set(String(session.id), window);
     if (!window) continue;

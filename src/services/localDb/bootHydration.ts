@@ -569,6 +569,19 @@ export async function initLocalDbSource(
                 // del snapshot (sync/deleted) no forman parte del estado visible.
                 const { sync: _sync, deleted: _deleted, currentBranchId: _ignored, ...base } = snapshot;
                 const patch: Partial<LocalDbSnapshot> = { ...base };
+                // Un snapshot parcial (almacén local a medio sincronizar) no
+                // debe vaciar colecciones que la store ya tiene: solo se
+                // reemplaza una colección si el snapshot trae filas o la store
+                // la tiene vacía.
+                const currentState = store.getState() as Record<string, unknown>;
+                for (const key of Object.keys(patch) as (keyof LocalDbSnapshot)[]) {
+                  if (key === "sync" || key === "deleted" || key === "currentBranchId") continue;
+                  const incoming = patch[key];
+                  const existing = currentState[key as string];
+                  if (Array.isArray(incoming) && incoming.length === 0 && Array.isArray(existing) && existing.length > 0) {
+                    delete patch[key];
+                  }
+                }
                 const current = store.getState().currentBranchId;
                 const known = new Set(snapshot.branches.map((branch) => branch?.id).filter(Boolean));
                 const branchId = resolveHydratedBranchId(current, snapshot.branches);

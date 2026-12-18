@@ -7,7 +7,7 @@
  */
 import type { OfflineQueueItem } from '../../services/offlineQueueTypes';
 import type { InventoryLevel } from '../../types';
-import { keepLocalBusinessDate } from './replaceRemoteRecords';
+import { keepLocalBusinessDate, keepLocalTransactionFields } from './replaceRemoteRecords';
 
 type QueueLike = Pick<OfflineQueueItem, 'type' | 'data'>;
 
@@ -242,7 +242,9 @@ export function mergeBranchOperationalData(params: {
   for (const item of remote.transactions || []) {
     const id = String(item.id);
     if (pendingTransactionIds.has(id) && transactionMap.has(id)) continue;
-    transactionMap.set(id, keepLocalBusinessDate(item, transactionMap.get(id)));
+    const localTx = transactionMap.get(id);
+    if (localTx?.deletedAt) continue;
+    transactionMap.set(id, keepLocalTransactionFields(item, localTx) ?? item);
   }
 
   const sessionMap = new Map<string, any>();

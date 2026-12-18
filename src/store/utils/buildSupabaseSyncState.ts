@@ -1,7 +1,7 @@
 import type { AppState } from "../storeTypes";
 import type { InventoryLevel } from "../../types";
 import { getOfflineQueue } from "../../services/offlineQueue";
-import { replaceRemoteRecords } from "./replaceRemoteRecords";
+import { replaceRemoteRecords, keepLocalTransactionFields } from "./replaceRemoteRecords";
 import { mergeUnique, applySessionBusinessDate } from "./syncMerges";
 import { collectPendingInventoryKeys } from "./offlineProtection";
 import { archivedProductIdSet, isArchivedProduct, removeArchivedProducts } from "../../utils/catalogVisibility";
@@ -42,23 +42,47 @@ if (!nextBranchId || !validBranchIds.has(nextBranchId)) {
 }
 
 // --- 2. Transacciones ---
+const offlineQueueSnapshotTx = getOfflineQueue();
 const offlineQueuedTxIds = new Set(
-  getOfflineQueue().filter(i => i.type === 'transaction' || i.type === 'void_transaction').map(i => String(i.data?.id || '')).filter(Boolean)
+  offlineQueueSnapshotTx.filter(i => i.type === 'transaction' || i.type === 'void_transaction').map(i => String(i.data?.id || '')).filter(Boolean)
 );
 const offlinePendingTxIds = new Set(
   (state.transactions || []).filter((tx: any) => tx.offlinePending === true).map((tx: any) => String(tx.id || '')).filter(Boolean)
 );
-const mergedTransactionsRaw = replaceRemoteRecords(
-  data.transactions,
-  state.transactions || [],
-  new Set([...offlineQueuedTxIds, ...offlinePendingTxIds])
-);
+const protectedTxIds = new Set([...offlineQueuedTxIds, ...offlinePendingTxIds]);
 // Nunca purgar una venta local únicamente porque una lectura remota
 // todavía no la devuelve. Entre commits/realtime/reconexiones puede
 // existir una ventana de consistencia y esa purga era precisamente la
-// causa de que un ticket apareciera en Reportes y luego desapareciera.
-// Supabase sigue siendo la autoridad: cuando llega el mismo ID remoto,
-// mergeUnique lo reemplaza con la versión del servidor.
+// causa de que un ticket apareciera en Reportes y luego desapareciera:
+// `replaceRemoteRecords` descartaba toda venta ausente del remoto (y el
+// pull completo filtra `voided`, pagina por offset y puede ir por detrás
+// del materializador). Ahora las ventas locales se conservan siempre; las
+// que llegan de la nube reemplazan a su copia local solo si no la degradan
+// (sin total 0, sin perder líneas/pagos/turno/vendedor), y los borrados
+// legítimos llegan como lápidas (`deletedAt`).
+const transactionMap = new Map<string, any>();
+for (const tx of state.transactions || []) {
+  if (tx?.id != null) transactionMap.set(String(tx.id), tx);
+}
+const localTxKeyByRemoteId = new Map<string, string>();
+for (const [key, tx] of transactionMap) {
+  const rid = tx?.remoteId ? String(tx.remoteId) : '';
+  if (rid) localTxKeyByRemoteId.set(rid, key);
+}
+for (const remoteTx of data.transactions || []) {
+  if (remoteTx?.id == null) continue;
+  const key = String(remoteTx.id);
+  const rid = remoteTx.remoteId ? String(remoteTx.remoteId) : '';
+  const aliasKey = rid && rid !== key ? localTxKeyByRemoteId.get(rid) : undefined;
+  const localTx: any = transactionMap.get(key) ?? (aliasKey ? transactionMap.get(aliasKey) : undefined);
+  const localProtected = !!localTx && (protectedTxIds.has(String(localTx.id)) || (!!localTx.remoteId && protectedTxIds.has(String(localTx.remoteId))));
+  if (localProtected || protectedTxIds.has(key) || (!!rid && protectedTxIds.has(rid))) continue;
+  if (localTx?.deletedAt) continue;
+  const incomingTx = keepLocalTransactionFields(remoteTx, localTx) ?? remoteTx;
+  if (aliasKey && aliasKey !== key) transactionMap.delete(aliasKey);
+  transactionMap.set(key, incomingTx);
+}
+const mergedTransactionsRaw = Array.from(transactionMap.values());
 
 // --- 3. Sesiones ---
 const offlineQueuedSessionIds = new Set(

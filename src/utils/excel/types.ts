@@ -11,6 +11,14 @@ export interface AIDiagnosticReport {
 export interface ExcelExportData {
   businessName?: string;
   transactions: import('../../types').Transaction[];
+  /**
+   * Todas las ventas del equipo SIN los filtros de pantalla (fecha/sucursal/
+   * vendedor/ocultos). Las hojas por turno (Cajas, Nómina, Discrepancias) deben
+   * usar esta fuente: la pantalla calcula las ventas de cada turno con
+   * `allTransactions`, y con `transactions` filtrado el Excel mostraba turnos
+   * con «Venta Total Lograda 0» y comisiones recortadas al activar un filtro.
+   */
+  allTransactions?: import('../../types').Transaction[];
   cashSessions: import('../../types').CashRegisterSession[];
   /**
    * Turnos conciliados COMPLETOS (sin el filtro de pantalla). La adjudicación de

@@ -350,10 +350,16 @@ export default function Reports() {
   // Exportar debe respetar el mismo periodo que muestran las pestañas. Las
   // liquidaciones y los movimientos bancarios se exportaban completos y el
   // Excel podía incluir filas de meses ajenos al filtro activo.
-  const filteredSalarySettlements = useMemo(
-    () => salarySettlements.filter(settlement => matchesReportDateFilter(settlement.date, selectedFilterDate, sessionFilter)),
-    [salarySettlements, selectedFilterDate, sessionFilter],
-  );
+  const filteredSalarySettlements = useMemo(() => {
+    // Una liquidación acompaña a su turno aunque `settlement.date` (fecha del
+    // cierre de nómina) caiga en otro día que la fecha de negocio del turno:
+    // si el turno está en el listado filtrado, su liquidación también se
+    // exporta; el filtro por fecha solo aplica a las que no tienen turno a la vista.
+    const sessionIdsInView = new Set(filteredCashSessions.map(session => String(session.id)));
+    return salarySettlements.filter(settlement =>
+      (!!settlement.sessionId && sessionIdsInView.has(String(settlement.sessionId))) ||
+      matchesReportDateFilter(settlement.date, selectedFilterDate, sessionFilter));
+  }, [salarySettlements, filteredCashSessions, selectedFilterDate, sessionFilter]);
   const filteredBankTransactions = useMemo(
     () => bankTransactions.filter(transaction => matchesReportDateFilter(transaction.date, selectedFilterDate, sessionFilter)),
     [bankTransactions, selectedFilterDate, sessionFilter],
@@ -663,7 +669,7 @@ export default function Reports() {
     }
     const visibleTransactions = filteredTransactions.filter(tx => !hiddenReportIds.includes(tx.id));
     const visibleIds = new Set(visibleTransactions.map(tx => tx.id));
-    return { businessName: receiptConfig?.businessName || 'PALMYRA', transactions: visibleTransactions, cashSessions: filteredCashSessions, allSessions: reconciledSessions, salarySettlements: filteredSalarySettlements, products, categories, currencies, branches, users, customers, bankTransactions: filteredBankTransactions, bankCards, inventory, transfers: filteredTransfers, returns: returns.filter(r => visibleIds.has(r.transactionId)), warranties: warranties.filter(w => visibleIds.has(w.transactionId)), baseCurrency, dateFilterLabel, companyCompensation };
+    return { businessName: receiptConfig?.businessName || 'PALMYRA', transactions: visibleTransactions, allTransactions: transactions, cashSessions: filteredCashSessions, allSessions: reconciledSessions, salarySettlements: filteredSalarySettlements, products, categories, currencies, branches, users, customers, bankTransactions: filteredBankTransactions, bankCards, inventory, transfers: filteredTransfers, returns: returns.filter(r => visibleIds.has(r.transactionId)), warranties: warranties.filter(w => visibleIds.has(w.transactionId)), baseCurrency, dateFilterLabel, companyCompensation };
   };
 
   const { exportMenuRef, showExportMenu, setShowExportMenu, exportSuccess, isExporting, handleExportFullExcel, handleExportSectionExcel } = useReportsExport(getExportData, addNotification);

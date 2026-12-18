@@ -77,7 +77,10 @@ export function getSessionDiscrepancyInfo(
     });
 
     const settlement = salarySettlements.find(st => st.sessionId === session.id);
-    const deductionAmount = session.discrepancyDeductionApplied ?? settlement?.discrepancyDeduction ?? 0;
+    // La nube rellena `discrepancyDeductionApplied` con 0 cuando no lo conoce:
+    // un `??` se quedaba en 0 y nunca caía a la liquidación. Se toma el mayor
+    // positivo de ambas fuentes, igual que `useReportsPayroll`.
+    const deductionAmount = Math.max(0, Number(session.discrepancyDeductionApplied) || 0, Number(settlement?.discrepancyDeduction) || 0);
 
     return {
       hasDiscrepancy: true,
@@ -129,7 +132,9 @@ export function getSessionDiscrepancyInfo(
   }).filter(m => m.matchedProducts.length > 0);
 
   const settlement = salarySettlements.find(st => st.sessionId === session.id);
-  const deductionAmount = session.discrepancyDeductionApplied ?? settlement?.discrepancyDeduction ?? 0;
+    // Mismo criterio que la rama con `discrepancyDetails`: el 0 de la nube no
+  // puede tapar la deducción real guardada en la liquidación.
+  const deductionAmount = Math.max(0, Number(session.discrepancyDeductionApplied) || 0, Number(settlement?.discrepancyDeduction) || 0);
 
   return {
     hasDiscrepancy: true,

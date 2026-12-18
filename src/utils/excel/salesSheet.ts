@@ -55,10 +55,11 @@ export function generateSalesSheet(data: ExcelExportData): any[][] {
     const branchName = branchById.get(transaction.branchId)?.name || 'Sucursal Principal';
     const seller = userById.get(transaction.userId)?.name || transaction.cashierName || 'Cajero';
     const customer = transaction.customerId ? customerById.get(transaction.customerId) : undefined;
-    const session = transaction.sessionId ? sessionById.get(transaction.sessionId) : undefined;
-    const sessionLabel = session
-      ? getSessionTurnLabel(session, turnLabels)
-      : transaction.sessionId || 'Sin turno';
+    const session = transaction.sessionId
+      ? (sessionById.get(transaction.sessionId) || allSessions.find(s => String(s.id) === String(transaction.sessionId)))
+      : undefined;
+    // Nunca mostrar el UUID crudo del turno: si no está en las listas, «Sin turno».
+    const sessionLabel = session ? getSessionTurnLabel(session, turnLabels) : 'Sin turno';
 
     // La exportación fecha cada ticket con el día de negocio elegido en caja.
     // Se construye al mediodía UTC para que el serial de Excel no cambie de día.

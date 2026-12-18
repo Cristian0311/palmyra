@@ -69,11 +69,13 @@ test('los KPIs del Dashboard excluyen anuladas, devueltas y AJUSTE_*', () => {
 test('el gráfico de 7 días y "hoy" comparten la fecha operativa de Cuba', () => {
   const dashboard = source('src/pages/Dashboard.tsx');
 
-  // isToday y el gráfico usan la misma fecha operativa que los reportes.
-  assert.match(dashboard, /getLocalDateYMD\(dateStr\) === getLocalDateYMD\(new Date\(\)\.toISOString\(\)\)/);
+  // isToday y el gráfico usan la misma fecha operativa que los reportes y se
+  // recalculan con el tick de día (medianoche / volver a la app).
+  assert.match(dashboard, /const \[todayKey, setTodayKey\] = useState\(\(\) => getLocalDateYMD\(new Date\(\)\.toISOString\(\)\)\)/);
+  assert.match(dashboard, /getLocalDateYMD\(dateStr\) === todayKey/);
   assert.match(dashboard, /const dayKey = getLocalDateYMD\(tx\.date\)/);
   // Sin agrupar por la porción UTC del string (que movía ventas nocturnas de día).
-  const chart = sliceBetween(dashboard, 'const last7DaysData = useMemo(', '}, [filteredTransactions]);');
+  const chart = sliceBetween(dashboard, 'const last7DaysData = useMemo(', '}, [filteredTransactions, todayKey]);');
   assert.doesNotMatch(chart, /tx\.date\.slice\(0,\s*10\)/);
   assert.doesNotMatch(chart, /toISOString\(\)\.split\('T'\)\[0\]/);
 });

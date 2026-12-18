@@ -188,14 +188,38 @@ const checkServerVersion = (): Promise<ServerVersionCheckResult> => {
       const manifest = await fetchServerManifest();
       if (!manifest) return 'failed';
 
+      // Versión embebida en ESTE bundle (package.json al compilar). Es la
+      // única referencia fiable cuando localStorage no tiene buildId o quedó
+      // de otro shell: antes, un shell viejo recién arrancado fijaba el
+      // buildId NUEVO del manifiesto como propio y nunca avisaba la
+      // actualización. Si la versión embebida ya coincide con la del
+      // servidor, el shell en ejecución es el actual aunque el buildId no
+      // coincida (p. ej. deploy nuevo con la misma versión).
+      const embeddedVersion = typeof __APP_VERSION__ !== 'undefined' ? String(__APP_VERSION__ || '') : '';
+      const manifestMatchesRunning = !!manifest.version && !!embeddedVersion && manifest.version === embeddedVersion;
       const localBuildId = localStorage.getItem(PALMYRA_BUILD_ID_KEY);
       if (!localBuildId) {
-        // Primer arranque en este dispositivo: se fija la referencia sin avisar.
-        try { localStorage.setItem(PALMYRA_BUILD_ID_KEY, manifest.buildId); } catch {}
+        if (manifestMatchesRunning) {
+          // Primer arranque con el shell actual: se fija la referencia sin avisar.
+          try { localStorage.setItem(PALMYRA_BUILD_ID_KEY, manifest.buildId); } catch {}
+          return 'checked';
+        }
+        // El shell en ejecución es anterior al despliegue: se guarda una
+        // referencia que NO coincide con el buildId del manifiesto para que
+        // el aviso no se borre en el siguiente ciclo.
+        try { localStorage.setItem(PALMYRA_BUILD_ID_KEY, `embedded:${embeddedVersion || 'unknown'}`); } catch {}
+        markUpdateAvailable(manifest.version || undefined);
         return 'checked';
       }
       if (localBuildId !== manifest.buildId) {
-        markUpdateAvailable(manifest.version || undefined);
+        if (manifestMatchesRunning) {
+          // Ya corremos la versión desplegada (p. ej. el SW tomó el control):
+          // se sincroniza la marca y se retira el aviso fantasma.
+          try { localStorage.setItem(PALMYRA_BUILD_ID_KEY, manifest.buildId); } catch {}
+          clearUpdateMarkers();
+        } else {
+          markUpdateAvailable(manifest.version || undefined);
+        }
       } else {
         clearUpdateMarkers();
       }
@@ -542,6 +566,25 @@ if (usesNativeShell) {
   // Una marca heredada de una ejecución en navegador sobre el mismo puerto no
   // debe mostrar el aviso de actualización PWA dentro de la app instalada.
   clearUpdateMarkers();
+  // El APK/Electron sirve el bundle desde disco: un Service Worker registrado
+  // por una visita previa en navegador sobre 127.0.0.1 seguiría sirviendo el
+  // shell y los chunks viejos, y la purga nativa solo corría una vez por
+  // `shellVersion`. Se desregistra y se limpian las cachés del shell en cada
+  // arranque; IndexedDB y localStorage (datos del negocio) no se tocan.
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    try {
+      navigator.serviceWorker.getRegistrations()
+        .then((registrations) => Promise.all(registrations.map((registration) => registration.unregister().catch(() => false))))
+        .catch(() => {});
+    } catch {}
+  }
+  if (typeof caches !== 'undefined') {
+    try {
+      caches.keys()
+        .then((keys) => Promise.all(keys.map((key) => caches.delete(key).catch(() => false))))
+        .catch(() => {});
+    } catch {}
+  }
 }
 
 const updateSW = usesNativeShell

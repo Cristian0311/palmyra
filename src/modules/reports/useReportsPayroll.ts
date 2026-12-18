@@ -3,6 +3,7 @@ import { matchesReportDateFilter } from './utils/reportDateFilter';
 import { getCompletedTransactionsForSession } from './utils/reportSessionCalculations';
 import { findSessionEmployeeUser } from '../../services/employeeCompensation';
 import { getSessionTurnLabel } from './utils/sessionTurnLabels';
+import { getLocalDateYMD, normalizeBusinessDateYMD } from '../../utils/dateUtils';
 import type {
   CashRegisterSession,
   Product,
@@ -16,6 +17,8 @@ type PayrollRow = {
   sessionId: string;
   turnLabel: string;
   date: string;
+  /** Día de negocio del turno (`YYYY-MM-DD`): el mismo que filtra la lista de turnos. */
+  reportDateYMD: string;
   workerName: string;
   userId: string;
   branchId: string;
@@ -130,12 +133,17 @@ export function useReportsPayroll(params: {
       const totalSalary = Math.max(0, baseSalary + commissions - discrepancyDeduction);
       const status = existing?.status === 'paid' ? 'paid' : 'pending';
       const date = existing?.date || session.closingDate || session.closedAt || session.openedAt;
+      // El filtro de nómina debe usar el día de negocio del turno, no la hora
+      // de cierre: un turno con fecha retroactiva se lista en `businessDate` y
+      // la nómina desaparecía en ese filtro (o aparecía en otro día).
+      const reportDateYMD = normalizeBusinessDateYMD(session.businessDate) || getLocalDateYMD(date);
 
       return {
         settlementId: existing?.id,
         sessionId: session.id,
         turnLabel,
         date,
+        reportDateYMD,
         workerName,
         userId: emp?.id || session.employeeId || session.userId,
         branchId: session.branchId,
@@ -165,7 +173,7 @@ export function useReportsPayroll(params: {
         if (selectedBranchFilter !== 'all' && item.branchId !== selectedBranchFilter) return false;
         if (selectedWorkerFilter !== 'all' && item.userId !== selectedWorkerFilter) return false;
 
-        if (!matchesReportDateFilter(item.date, selectedFilterDate, sessionFilter)) return false;
+        if (!matchesReportDateFilter(item.reportDateYMD || item.date, selectedFilterDate, sessionFilter)) return false;
         return true;
       }),
     [payrollList, selectedBranchFilter, selectedWorkerFilter, selectedFilterDate, sessionFilter]

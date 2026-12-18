@@ -20,7 +20,7 @@ import { getPalmyraScopedStorageKey, getPalmyraLocalScope } from '../../services
 import { setCanonicalInventoryQuantity, validateTransferStock } from '../utils/inventoryTransforms';
 import { buildLocalVoidTransactionPatch } from '../utils/localVoidTransaction';
 import { buildLocalCompletedSalePatch } from '../utils/localCompletedSale';
-import { replaceRemoteRecords, keepLocalBusinessDate, keepLocalItemNames } from '../utils/replaceRemoteRecords';
+import { replaceRemoteRecords, keepLocalTransactionFields } from '../utils/replaceRemoteRecords';
 import { archivedProductIdSet, isArchivedProduct, removeArchivedProducts } from '../../utils/catalogVisibility';
 import { calculateExpectedCashBase } from '../../services/cash/expectedCash';
 import { removeFromOfflineQueueByAction, removeFromOfflineQueueByTransactionId } from '../../services/offlineQueue/outboxUtils';
@@ -230,13 +230,9 @@ export function mergeBootstrapSnapshot(d: any, state: AppState, report?: Bootstr
       return pendingTransactions.has(key) || (!!rid && pendingTransactions.has(rid));
     };
 
-    const downloadedIds = new Set<string>();
-    const downloadedRemoteIds = new Set<string>();
     for (const tx of d.transactions || []) {
       const key = String(tx.id);
       const remoteId = (tx as any).remoteId ? String((tx as any).remoteId) : '';
-      downloadedIds.add(key);
-      if (remoteId) downloadedRemoteIds.add(remoteId);
 
       const aliasKey = remoteId && remoteId !== key ? localKeyByRemoteId.get(remoteId) : undefined;
       const local: any = map.get(key) ?? (aliasKey ? map.get(aliasKey) : undefined);
@@ -248,7 +244,7 @@ export function mergeBootstrapSnapshot(d: any, state: AppState, report?: Bootstr
       // pisan; con la cola cargada, el flag huérfano cede ante la nube.
       if (local && local.offlinePending === true && !queueHydrated) continue;
 
-      let incoming: any = keepLocalItemNames(keepLocalBusinessDate(tx as any, local as any) ?? tx, local as any);
+      let incoming: any = keepLocalTransactionFields(tx as any, local as any) ?? tx;
       // La fecha de negocio del turno se propaga a la venta (el cloud solo la
       // guarda en el turno cuando el arqueo fue retroactivo): sin esto, cada
       // arranque devolvía los tickets atrasados a su día de captura y el
@@ -286,30 +282,16 @@ export function mergeBootstrapSnapshot(d: any, state: AppState, report?: Bootstr
       }
     }
 
-    // Purga 2 — ausencia con ventana completa: la nube tiene TODAS las ventas
-    // de la ventana y esta fila sincronizada ya no está (borrado duro o
-    // anulación fuera del alcance de las lápidas). Solo se poda lo que alguna
-    // vez fue de la nube (remoteId) y lleva fuera de la ventana de gracia; lo
-    // local-pendiente, rechazado o recien creado se conserva.
-    const windowInfo = d.window || {};
-    if (windowInfo.salesWindowComplete === true && typeof windowInfo.sinceIso === 'string') {
-      const pruneGraceMs = 5 * 60_000;
-      const nowMs = Date.now();
-      for (const [key, tx] of Array.from(map.entries())) {
-        const row = tx as any;
-        if (row.deletedAt) continue;
-        if (row.offlinePending === true || row.syncRejected === true) continue;
-        if (isPendingTx(row) || pendingSessions.has(String(row.sessionId || ''))) continue;
-        const rid = row.remoteId ? String(row.remoteId) : '';
-        if (!rid) continue; // nunca fue de la nube: historial local antiguo
-        if (downloadedIds.has(key) || downloadedRemoteIds.has(rid)) continue;
-        const date = typeof row.date === 'string' ? Date.parse(row.date) : NaN;
-        if (!Number.isFinite(date)) continue;
-        if (row.date < windowInfo.sinceIso) continue; // fuera de la ventana
-        if (date > nowMs - pruneGraceMs) continue; // creada durante la descarga
-        map.delete(key);
-      }
-    }
+    // Purga por ausencia ELIMINADA (1.3.35): antes se borraban ventas locales
+    // con `remoteId` cuya venta no venía en la descarga de la ventana
+    // (90 días / 300 filas) cuando `salesWindowComplete` era true. Esa
+    // "ausencia" nunca demuestra un borrado: la descarga excluye `status`
+    // NULL y anulados, pagina por offset sin desempate y puede ir por detrás
+    // del materializador (una venta recién confirmada tarda en aparecer en
+    // `sales`). Resultado: al abrir Reportes se borraban ventas reales del
+    // equipo y solo sobrevivía la nómina (los `salarySettlements` no se
+    // podan). Los borrados legítimos llegan como lápidas (`voidedSaleKeys`)
+    // y se marcan con `deletedAt` arriba; la ausencia ya no borra nada.
 
     return applySessionBusinessDate(Array.from(map.values()), mergedCashSessions);
   })();

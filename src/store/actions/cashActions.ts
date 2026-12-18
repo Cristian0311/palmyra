@@ -558,6 +558,30 @@ export function createCashActions(set: StoreSet, get: StoreGet): any {
     if (!session) return { success: false };
 
     const finalClosingDate = closingDate || new Date().toISOString();
+    // Mismo bloqueo que `closeSession`: cerrar en línea con ventas del turno
+    // todavía en la cola hacía que su replay recibiera `invalid_cash_session`
+    // y quedara rechazada, mientras la liquidación salarial ya estaba guardada.
+    const sessionOpenTime = new Date(session.openedAt).getTime();
+    const closingTime = new Date(finalClosingDate).getTime();
+    const pendingSessionTransactions = getOfflineQueue().filter(item => {
+      if (item.type !== 'transaction') return false;
+      const transaction = item.data || {};
+      if (transaction.sessionId === sessionId) return true;
+      if (transaction.sessionId) return false;
+      const transactionTime = new Date(transaction.date).getTime();
+      const transactionBranch = transaction.branchId || transaction.warehouseId;
+      return transactionBranch === session.branchId &&
+        Number.isFinite(transactionTime) &&
+        transactionTime >= sessionOpenTime &&
+        transactionTime <= closingTime;
+    });
+    if (pendingSessionTransactions.length > 0 && typeof navigator !== 'undefined' && navigator.onLine && isCloudBusinessSyncAllowed()) {
+      get().addNotification(
+        'No se puede cerrar todavía: hay ' + pendingSessionTransactions.length + ' venta(s) del turno pendientes de sincronizar.',
+        'warning'
+      );
+      return { success: false };
+    }
     const businessDateYMD = resolveSessionBusinessDate(businessDate, finalClosingDate);
     const finalBalances = closingBalances && closingBalances.length > 0
       ? closingBalances
