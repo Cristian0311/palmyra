@@ -2,7 +2,7 @@
   "v": 1,
   "version": "1.3.36",
   "channel": "stable",
-  "releasedAt": "2026-12-18T04:52:55.542Z",
+  "releasedAt": "2026-12-18T05:06:00.000Z",
   "notes": "v1.3.36: Diagnóstico automático de integridad de datos en Reportes. Detecta ventas corruptas (total=0 con items), turnos con salario pero sin ventas, y notifica problemas críticos.",
   "rollout": 100,
   "artifacts": [
@@ -10,8 +10,8 @@
       "platform": "windows",
       "name": "PALMYRA-POS-Setup.exe",
       "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.36/PALMYRA-POS-Setup.exe",
-      "sha256": "a66d083cf5054b89b4a4441e28aeb20f7f721a5c9780c5380f957d994e71ab0e",
-      "bytes": 114615324
+      "sha256": "8c716766aa7c40fd44c4a6cb656502db23c7ff3ebdbec05ca8df68f64075d131",
+      "bytes": 114617180
     },
     {
       "platform": "android",
@@ -22,5 +22,5 @@
     }
   ],
   "keyId": "palmyra-stable-2026-12-standby",
-  "signature": "hn482bSJgx_hSXX2cSkynCvvYIEGE9CsTQuN48G6Yz-L7vHvmzd2rkT8bX0C4ENStv3YY1pcpNprZwsfQcBmLA"
+  "signature": "tcN83LlIXZFrqsFdmu2uAVlt-ah7knm9aG36Y7b3KDhu2EHU557L5e2ECejkaVbL4Y1rnACGTYOGWzIq-w2_gw"
 }

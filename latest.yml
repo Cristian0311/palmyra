@@ -1,0 +1,8 @@
+version: 1.3.36
+files:
+  - url: PALMYRA-POS-Setup.exe
+    sha512: ytf4rgfuniIC32V5cGLsFA/cR36l9A7CIUpe4WLcXoHGpv5DRStIDjS6XgaZytg/vP1rFcgc6tcZr7d3vkLuFg==
+    size: 114617180
+path: PALMYRA-POS-Setup.exe
+sha512: ytf4rgfuniIC32V5cGLsFA/cR36l9A7CIUpe4WLcXoHGpv5DRStIDjS6XgaZytg/vP1rFcgc6tcZr7d3vkLuFg==
+releaseDate: '2026-12-18T05:06:00.000Z'
