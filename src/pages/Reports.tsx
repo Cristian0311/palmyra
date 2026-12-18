@@ -118,6 +118,30 @@ export default function Reports() {
   const categories = store.categories || [];
   const salarySettlements = store.salarySettlements || [];
 
+  // Diagnóstico de integridad: detecta ventas corruptas (total=0 con items),
+  // turnos con salario pero sin ventas, y otras inconsistencias.
+  useEffect(() => {
+    if (transactions.length === 0 && cashSessions.length === 0) return;
+    
+    // Import dinámico para no bloquear el render inicial
+    import('../services/diagnostics/integrityCheck').then(({ diagnoseDataIntegrity, logIntegrityIssues }) => {
+      const issues = diagnoseDataIntegrity(transactions, cashSessions, salarySettlements);
+      if (issues.length > 0) {
+        logIntegrityIssues(issues);
+        // Notificar al usuario solo si hay problemas críticos
+        const criticalIssues = issues.filter(i => i.severity === 'critical');
+        if (criticalIssues.length > 0) {
+          store.addNotification(
+            `Se detectaron ${criticalIssues.length} problema(s) críticos en los datos. Revisa la consola para más detalles.`,
+            'warning'
+          );
+        }
+      }
+    }).catch(err => {
+      console.warn('[Reports] No se pudo cargar el diagnóstico de integridad:', err);
+    });
+  }, [transactions.length, cashSessions.length, salarySettlements.length, store.addNotification]);
+
   const getBaseCurrency = store.getBaseCurrency;
 
   const {
