@@ -13,7 +13,7 @@
  */
 
 import { createClient } from '@supabase/supabase-js';
-import { readFileSync, writeFileSync } from 'fs';
+import { writeFileSync } from 'fs';
 import { join } from 'path';
 
 interface CorruptedSale {
@@ -36,21 +36,26 @@ interface SessionWithZeroSales {
   worker_name?: string;
   business_date?: string;
   closing_date?: string;
-  salary_settlement?: {
-    total_salary: number;
-    base_salary: number;
-    commissions: number;
-  };
+  total_salary?: number;
+  base_salary?: number;
+  commissions?: number;
   sales_count: number;
   total_sales: number;
 }
 
 async function main() {
   const args = process.argv.slice(2);
-  const projectRef = args.find((a, i) => a === '--project-ref' && args[i + 1])?.split('=')[1] || 
-                     args.find((a, i) => args[i] === '--project-ref' && args[i + 1]);
-  const accessToken = args.find((a, i) => a === '--access-token' && args[i + 1])?.split('=')[1] || 
-                      args.find((a, i) => args[i] === '--access-token' && args[i + 1]);
+  
+  function getArgValue(flag: string): string | undefined {
+    const idx = args.indexOf(flag);
+    if (idx !== -1 && args[idx + 1]) return args[idx + 1];
+    const eqFlag = args.find(a => a.startsWith(flag + '='));
+    if (eqFlag) return eqFlag.split('=')[1];
+    return undefined;
+  }
+
+  const projectRef = getArgValue('--project-ref');
+  const accessToken = getArgValue('--access-token');
   const shouldRecover = args.includes('--recover');
 
   if (!projectRef || !accessToken) {
@@ -73,64 +78,62 @@ async function main() {
   console.log('Modo:', shouldRecover ? 'RECUPERACIÓN' : 'DIAGNÓSTICO');
   console.log('');
 
-  // 1. Identificar turnos cerrados con liquidación salarial
-  console.log('1. Buscando turnos cerrados con liquidación salarial...');
-  const { data: sessions, error: sessionsError } = await supabase
-    .from('cash_register_sessions')
-    .select(`
-      id,
-      label,
-      worker_name,
-      business_date,
-      closing_date,
-      salary_settlements (
-        total_salary,
-        base_salary,
-        commissions
-      )
-    `)
-    .eq('status', 'closed')
-    .order('closing_date', { ascending: false });
+  // 1. Obtener todos los payroll_items (liquidaciones salariales)
+  console.log('1. Obteniendo liquidaciones salariales...');
+  const { data: payrollItems, error: payrollError } = await supabase
+    .from('payroll_items')
+    .select('id, session_id, total_salary, base_salary, commissions')
+    .gt('total_salary', 0);
 
-  if (sessionsError) {
-    console.error('Error al consultar turnos:', sessionsError.message);
+  if (payrollError) {
+    console.error('Error al consultar payroll_items:', payrollError.message);
     process.exit(1);
   }
 
-  console.log(`   Encontrados ${sessions?.length || 0} turnos cerrados\n`);
+  console.log(`   Encontradas ${payrollItems?.length || 0} liquidaciones con salario > 0\n`);
 
-  // 2. Para cada turno, verificar si tiene ventas con total=0
+  // 2. Para cada liquidación, obtener el turno y sus ventas
   const corruptedSessions: SessionWithZeroSales[] = [];
   const allCorruptedSales: CorruptedSale[] = [];
+  const sessionIds = [...new Set((payrollItems || []).map(p => p.session_id))];
 
-  for (const session of sessions || []) {
-    const settlement = Array.isArray(session.salary_settlements) && session.salary_settlements.length > 0
-      ? session.salary_settlements[0]
-      : null;
+  console.log(`2. Analizando ${sessionIds.length} turnos con liquidación...\n`);
 
-    if (!settlement || settlement.total_salary === 0) continue;
+  for (const sessionId of sessionIds) {
+    // Obtener datos del turno
+    const { data: session } = await supabase
+      .from('cash_sessions')
+      .select('id, label, worker_name, business_date, closing_date')
+      .eq('id', sessionId)
+      .single();
 
+    // Obtener liquidación de este turno
+    const settlement = (payrollItems || []).find(p => p.session_id === sessionId);
+
+    // Obtener ventas del turno
     const { data: sales, error: salesError } = await supabase
       .from('sales')
-      .select('id, total, currency_code, items, date, created_at')
-      .eq('session_id', session.id);
+      .select('id, total, currency_code, items, date, created_at, session_id')
+      .eq('session_id', sessionId);
 
     if (salesError) {
-      console.error(`   Error al consultar ventas del turno ${session.id}:`, salesError.message);
+      console.error(`   Error al consultar ventas del turno ${sessionId}:`, salesError.message);
       continue;
     }
 
     const totalSales = (sales || []).reduce((sum: number, s: any) => sum + (Number(s.total) || 0), 0);
     const zeroSales = (sales || []).filter((s: any) => Number(s.total) === 0);
 
-    if (zeroSales.length > 0 && totalSales === 0 && settlement.total_salary > 0) {
+    if (zeroSales.length > 0 && totalSales === 0 && settlement && settlement.total_salary > 0) {
       corruptedSessions.push({
-        id: session.id,
-        label: session.label,
-        worker_name: session.worker_name,
-        business_date: session.business_date,
-        closing_date: session.closing_date,
-        salary_settlement: settlement,
+        id: session?.id || sessionId,
+        label: session?.label,
+        worker_name: session?.worker_name,
+        business_date: session?.business_date,
+        closing_date: session?.closing_date,
+        total_salary: settlement.total_salary,
+        base_salary: settlement.base_salary,
+        commissions: settlement.commissions,
         sales_count: sales?.length || 0,
         total_sales: totalSales
       });
@@ -138,9 +141,9 @@ async function main() {
       for (const sale of zeroSales) {
         allCorruptedSales.push({
           id: sale.id,
-          session_id: session.id,
-          session_label: session.label,
-          worker_name: session.worker_name,
+          session_id: sessionId,
+          session_label: session?.label,
+          worker_name: session?.worker_name,
           current_total: 0,
           currency_code: sale.currency_code,
           items_count: Array.isArray(sale.items) ? sale.items.length : 0,
@@ -151,7 +154,7 @@ async function main() {
     }
   }
 
-  console.log(`2. Turnos corruptos encontrados: ${corruptedSessions.length}\n`);
+  console.log(`3. Turnos corruptos encontrados: ${corruptedSessions.length}\n`);
 
   if (corruptedSessions.length === 0) {
     console.log('✓ No se encontraron turnos corruptos');
@@ -162,34 +165,40 @@ async function main() {
   console.log('=== TURNOS CORRUPTOS ===\n');
   for (const session of corruptedSessions) {
     console.log(`Turno: ${session.label || session.id}`);
+    console.log(`  ID: ${session.id}`);
     console.log(`  Trabajador: ${session.worker_name || 'N/A'}`);
     console.log(`  Fecha negocio: ${session.business_date || 'N/A'}`);
     console.log(`  Fecha cierre: ${session.closing_date || 'N/A'}`);
     console.log(`  Ventas: ${session.sales_count} (todas en $0)`);
-    console.log(`  Salario liquidado: $${session.salary_settlement?.total_salary || 0}`);
-    console.log(`  Base: $${session.salary_settlement?.base_salary || 0}`);
-    console.log(`  Comisiones: $${session.salary_settlement?.commissions || 0}`);
+    console.log(`  Salario liquidado: $${session.total_salary || 0}`);
+    console.log(`  Base: $${session.base_salary || 0}`);
+    console.log(`  Comisiones: $${session.commissions || 0}`);
     console.log('');
   }
 
   // 4. Buscar datos originales en el journal (local_change_inbox)
-  console.log('3. Buscando datos originales en el journal (local_change_inbox)...');
+  console.log('4. Buscando datos originales en el journal (local_change_inbox)...');
   
   for (const sale of allCorruptedSales) {
     const { data: journalEntries, error: journalError } = await supabase
       .from('local_change_inbox')
       .select('operation, record, created_at')
       .eq('table_name', 'sales')
-      .eq('record->>id', sale.id)
       .order('created_at', { ascending: false });
 
     if (journalError) {
-      console.error(`   Error al consultar journal para venta ${sale.id}:`, journalError.message);
+      console.error(`   Error al consultar journal:`, journalError.message);
       continue;
     }
 
+    // Filtrar entries para esta venta específica
+    const saleEntries = (journalEntries || []).filter((entry: any) => {
+      const record = typeof entry.record === 'string' ? JSON.parse(entry.record) : entry.record;
+      return record?.id === sale.id;
+    });
+
     // Buscar la versión más reciente con total > 0
-    const validEntry = (journalEntries || []).find((entry: any) => {
+    const validEntry = saleEntries.find((entry: any) => {
       if (entry.operation === 'DELETE') return false;
       const record = typeof entry.record === 'string' ? JSON.parse(entry.record) : entry.record;
       return Number(record?.total) > 0;
@@ -218,7 +227,7 @@ async function main() {
       totalCorruptedSales: allCorruptedSales.length,
       recoverableSales: recoverableSales.length,
       unrecoverableSales: unrecoverableSales.length,
-      totalLostRevenue: unrecoverableSales.length * 0 // No podemos calcular sin datos originales
+      totalLostRevenue: unrecoverableSales.length * 0
     },
     corruptedSessions,
     corruptedSales: allCorruptedSales,
@@ -228,7 +237,7 @@ async function main() {
 
   const reportPath = join(process.cwd(), `corrupted-sales-report-${projectRef}-${Date.now()}.json`);
   writeFileSync(reportPath, JSON.stringify(report, null, 2));
-  console.log(`4. Reporte generado: ${reportPath}\n`);
+  console.log(`5. Reporte generado: ${reportPath}\n`);
 
   // 6. Recuperación si se solicitó
   if (shouldRecover) {
@@ -250,10 +259,14 @@ async function main() {
         .from('local_change_inbox')
         .select('record')
         .eq('table_name', 'sales')
-        .eq('record->>id', sale.id)
         .order('created_at', { ascending: false });
 
-      const validEntry = (journalEntries || []).find((entry: any) => {
+      const saleEntries = (journalEntries || []).filter((entry: any) => {
+        const record = typeof entry.record === 'string' ? JSON.parse(entry.record) : entry.record;
+        return record?.id === sale.id;
+      });
+
+      const validEntry = saleEntries.find((entry: any) => {
         if (entry.operation === 'DELETE') return false;
         const record = typeof entry.record === 'string' ? JSON.parse(entry.record) : entry.record;
         return Number(record?.total) > 0;

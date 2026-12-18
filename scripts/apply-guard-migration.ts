@@ -108,10 +108,17 @@ COMMENT ON FUNCTION guard_inbox_sale_integrity() IS
 
 async function main() {
   const args = process.argv.slice(2);
-  const projectRef = args.find((a, i) => a === '--project-ref' && args[i + 1])?.split('=')[1] || 
-                     args.find((a, i) => args[i] === '--project-ref' && args[i + 1]);
-  const accessToken = args.find((a, i) => a === '--access-token' && args[i + 1])?.split('=')[1] || 
-                      args.find((a, i) => args[i] === '--access-token' && args[i + 1]);
+  
+  function getArgValue(flag: string): string | undefined {
+    const idx = args.indexOf(flag);
+    if (idx !== -1 && args[idx + 1]) return args[idx + 1];
+    const eqFlag = args.find(a => a.startsWith(flag + '='));
+    if (eqFlag) return eqFlag.split('=')[1];
+    return undefined;
+  }
+
+  const projectRef = getArgValue('--project-ref');
+  const accessToken = getArgValue('--access-token');
 
   if (!projectRef || !accessToken) {
     console.log('Uso: npx tsx scripts/apply-guard-migration.ts --project-ref <ref> --access-token <token>');
