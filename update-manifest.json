@@ -1,26 +1,26 @@
 {
   "v": 1,
-  "version": "1.3.36",
+  "version": "1.3.37",
   "channel": "stable",
-  "releasedAt": "2026-12-18T05:06:00.000Z",
-  "notes": "v1.3.36: Diagnóstico automático de integridad de datos en Reportes. Detecta ventas corruptas (total=0 con items), turnos con salario pero sin ventas, y notifica problemas críticos.",
+  "releasedAt": "2026-12-18T05:35:00.000Z",
+  "notes": "v1.3.37: Corrección crítica de ventas en $0. El campo cashSessionId ahora se mapea correctamente a sessionId, asegurando que las ventas se atribuyan a su turno.",
   "rollout": 100,
   "artifacts": [
     {
       "platform": "windows",
       "name": "PALMYRA-POS-Setup.exe",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.36/PALMYRA-POS-Setup.exe",
-      "sha256": "8c716766aa7c40fd44c4a6cb656502db23c7ff3ebdbec05ca8df68f64075d131",
-      "bytes": 114617180
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.37/PALMYRA-POS-Setup.exe",
+      "sha256": "5f9c8f770dac39bd86acefac519c73b873ab620a55fd752a409251211f9605d6",
+      "bytes": 114615755
     },
     {
       "platform": "android",
       "name": "PALMYRA-Android.apk",
-      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.36/PALMYRA-Android.apk",
+      "url": "https://github.com/Cristian0311/palmyra/releases/download/v1.3.37/PALMYRA-Android.apk",
       "sha256": "a997f32ffd213f6816c17dc980cbe8dbbeefd556ace6159c9f4d6a8fba7d0101",
       "bytes": 2081805
     }
   ],
   "keyId": "palmyra-stable-2026-12-standby",
-  "signature": "tcN83LlIXZFrqsFdmu2uAVlt-ah7knm9aG36Y7b3KDhu2EHU557L5e2ECejkaVbL4Y1rnACGTYOGWzIq-w2_gw"
+  "signature": "zhMrDL_78_0GELNyrzn95MouEnOi8e4qu5Ob6wL4d4hWZUhSnZpsLsz56iSYJx-CCEaCsg6771Gc-vXqk79f1Q"
 }
