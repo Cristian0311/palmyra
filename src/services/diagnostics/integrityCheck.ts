@@ -92,7 +92,7 @@ export function diagnoseDataIntegrity(
       message: `${sessionsWithSalary.length} turno(s) tienen salario liquidado pero 0 ventas completadas`,
       details: sessionsWithSalary.map(session => ({
         id: session.id,
-        label: session.label,
+        turnNumber: session.turnNumber,
         workerName: session.workerName,
         salary: salarySettlements.find(s => s.sessionId === session.id)?.totalSalary
       }))
@@ -106,7 +106,7 @@ export function diagnoseDataIntegrity(
     if (!session) return true; // sessionId apunta a turno inexistente
     
     // Verificar que la fecha de la venta esté dentro de la ventana del turno
-    const txDate = new Date(tx.date || tx.created_at || '').getTime();
+    const txDate = new Date(tx.date || '').getTime();
     const sessionStart = new Date(session.openedAt || '').getTime();
     const sessionEnd = session.closedAt ? new Date(session.closedAt).getTime() : Date.now();
     

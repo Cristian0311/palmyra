@@ -255,6 +255,7 @@ export function transactionFromRow(row: LocalRow): Transaction {
     id: row.id,
     branchId: resolvedBranchId(fields),
     userId: asString(fields.userId),
+    sessionId: optionalString(fields.sessionId) || optionalString(fields.cashSessionId),
     date: asString(fields.date),
     total: asNumber(fields.total),
     payments: asArray<Payment>(fields.payments),

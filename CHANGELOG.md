@@ -1,5 +1,16 @@
 # CHANGELOG — PALMYRA POS
 
+## 1.3.37 — Corrección de ventas en $0 por mismatch de sessionId (2026-12-18)
+
+### Corrección crítica: turnos con $0 en ventas pero salario correcto
+- **Causa raíz:** cuando las ventas se cargan desde la base de datos local, el campo `cash_session_id` se convertía a `cashSessionId` (camelCase), pero Reportes buscaba `sessionId`. Resultado: las ventas nunca se atribuían a su turno.
+- **Corrección:** `transactionFromRow` ahora mapea explícitamente `cashSessionId` → `sessionId`, asegurando que todas las ventas cargadas desde la BD local mantengan su atribución al turno correcto.
+- **Impacto:** los turnos que mostraban "0 uds / $0" ahora muestran las ventas y totales correctos.
+
+### Diagnóstico de integridad (continuación de 1.3.36)
+- El sistema de diagnóstico detecta automáticamente si hay ventas desatribuidas
+- Los logs de consola ayudan a identificar dispositivos afectados
+
 ## 1.3.36 — Diagnóstico de integridad y prevención de corrupción (2026-12-18)
 
 ### Diagnóstico automático de datos
